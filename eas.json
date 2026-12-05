@@ -1,0 +1,25 @@
+{
+  "cli": {
+    "version": ">= 16.0.0",
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "production": {
+      "autoIncrement": true,
+      "env": { "EXPO_TV": "0" },
+      "ios": { "resourceClass": "default" }
+    },
+    "production-tv": {
+      "extends": "production",
+      "env": { "EXPO_TV": "1" }
+    },
+    "apk": {
+      "env": { "EXPO_TV": "1" },
+      "android": { "buildType": "apk" }
+    }
+  },
+  "submit": {
+    "production": {},
+    "production-tv": {}
+  }
+}

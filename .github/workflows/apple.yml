@@ -1,0 +1,38 @@
+name: iPhone + Apple TV (TestFlight)
+
+# Manuell starten: GitHub -> Actions -> "iPhone + Apple TV" -> Run workflow
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Was soll gebaut werden?
+        type: choice
+        options: [beide, iphone, appletv]
+        default: beide
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - run: npm ci
+
+      # Gebaut wird in der Expo-Cloud (Mac-Server), danach automatisch an TestFlight geschickt.
+      - name: iPhone / iPad
+        if: inputs.target != 'appletv'
+        run: eas build --platform ios --profile production --non-interactive --no-wait --auto-submit
+
+      - name: Apple TV
+        if: inputs.target != 'iphone'
+        run: eas build --platform ios --profile production-tv --non-interactive --no-wait --auto-submit
