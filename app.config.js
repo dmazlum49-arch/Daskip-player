@@ -37,6 +37,7 @@ module.exports = {
       },
     },
     plugins: [
+      './plugins/withStripVlcBitcode',
       'expo-router',
       [
         'expo-video',
