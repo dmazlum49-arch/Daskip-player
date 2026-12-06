@@ -17,7 +17,7 @@ jobs:
       EXPO_ASC_API_KEY_PATH: ${{ github.workspace }}/AuthKey.p8
       EXPO_ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       EXPO_ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-      EXPO_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      EXPO_APPLE_TEAM_ID: HB785LNUV7
     steps:
       - uses: actions/checkout@v4
 

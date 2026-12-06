@@ -7,7 +7,8 @@ module.exports = {
   expo: {
     name: 'DASKIP',
     slug: 'daskip',
-    version: '1.0.0',
+    owner: 'dmazlum49',
+    version: '1.1.0',
     scheme: 'daskip',
     orientation: 'default',
     userInterfaceStyle: 'dark',
@@ -19,8 +20,7 @@ module.exports = {
       backgroundColor: '#050608',
     },
     ios: {
-      // TODO: auf die Bundle-ID deiner bestehenden TestFlight-App ändern
-      bundleIdentifier: 'com.daskip.player',
+      bundleIdentifier: 'app.daskip.Daskip',
       supportsTablet: true,
       infoPlist: {
         // Viele IPTV-Server laufen über http://
@@ -69,9 +69,10 @@ module.exports = {
       ],
     ],
     experiments: { typedRoutes: false },
+    runtimeVersion: { policy: 'appVersion' },
     extra: {
       eas: {
-        // wird bei "eas init" automatisch eingetragen
+        projectId: '11e864ab-0aa3-4d77-9d1d-600e85b1c78a',
       },
     },
   },
