@@ -1,6 +1,6 @@
 name: iPhone + Apple TV (TestFlight)
 
-# Manuell starten: GitHub -> Actions -> "iPhone + Apple TV" -> Run workflow
+# Start: GitHub -> Actions -> "iPhone + Apple TV (TestFlight)" -> Run workflow
 on:
   workflow_dispatch:
     inputs:
@@ -13,8 +13,22 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      EXPO_ASC_API_KEY_PATH: ${{ github.workspace }}/AuthKey.p8
+      EXPO_ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      EXPO_ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      EXPO_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Secrets prüfen
+        run: |
+          missing=""
+          [ -z "${{ secrets.EXPO_TOKEN }}" ] && missing="$missing EXPO_TOKEN"
+          [ -z "${{ secrets.ASC_API_KEY }}" ] && missing="$missing ASC_API_KEY"
+          [ -z "${{ secrets.ASC_KEY_ID }}" ] && missing="$missing ASC_KEY_ID"
+          [ -z "${{ secrets.ASC_ISSUER_ID }}" ] && missing="$missing ASC_ISSUER_ID"
+          if [ -n "$missing" ]; then echo "::error::Fehlende GitHub-Secrets:$missing"; exit 1; fi
 
       - uses: actions/setup-node@v4
         with:
@@ -27,6 +41,18 @@ jobs:
           token: ${{ secrets.EXPO_TOKEN }}
 
       - run: npm ci
+
+      # App-Store-Connect-Schlüssel aus dem Secret als Datei ablegen und für "eas submit" eintragen
+      - name: Apple-Schlüssel vorbereiten
+        run: |
+          printf '%s\n' "${{ secrets.ASC_API_KEY }}" > AuthKey.p8
+          node -e "
+            const fs=require('fs');const p='eas.json';const j=JSON.parse(fs.readFileSync(p));
+            for (const k of ['production','production-tv']) {
+              j.submit[k].ios = { ...j.submit[k].ios, ascApiKeyPath: './AuthKey.p8',
+                ascApiKeyId: process.env.EXPO_ASC_KEY_ID, ascApiKeyIssuerId: process.env.EXPO_ASC_ISSUER_ID };
+            }
+            fs.writeFileSync(p, JSON.stringify(j,null,2));"
 
       # Gebaut wird in der Expo-Cloud (Mac-Server), danach automatisch an TestFlight geschickt.
       - name: iPhone / iPad
