@@ -53,8 +53,27 @@ function learnIntroEnd(key: string, from: number, to: number) {
 
 const extOf = (uri: string) => uri.split('?')[0].split('.').pop()?.toLowerCase() ?? '';
 
-function toSource(p: PlayerPayload): VideoSource {
-  const uri = p.request.uri;
+// AVPlayer cannot open raw MPEG-TS: Xtream servers deliver the same live channel as HLS.
+const appleLiveUri = (uri: string) => (Platform.OS === 'ios' ? uri.replace(/\.ts(\?|$)/i, '.m3u8$1') : uri);
+/** Formats the Apple player cannot open are played with VLC on iPhone / Apple TV. */
+const needsVlc = (p: PlayerPayload | null, forced: boolean) =>
+  Platform.OS === 'ios' && !!p && (forced || (!p.request.isLive && UNSUPPORTED_APPLE.includes(extOf(p.request.uri))));
+
+let VLCPlayer: any = null;
+function vlcComponent() {
+  if (!VLCPlayer && Platform.OS === 'ios') {
+    try {
+      VLCPlayer = require('react-native-vlc-media-player/VLCPlayer').default;
+    } catch {
+      VLCPlayer = null;
+    }
+  }
+  return VLCPlayer;
+}
+
+function toSource(p: PlayerPayload | null, vlc = false): VideoSource {
+  if (!p || vlc) return null;
+  const uri = p.request.isLive ? appleLiveUri(p.request.uri) : p.request.uri;
   const isHls = /\.m3u8(\?|$)/i.test(uri);
   return {
     uri,
@@ -103,6 +122,13 @@ export default function PlayerScreen() {
   const pendingZap = useRef<number | null>(null);
   const lastGood = useRef<PlayerPayload | null>(initial);
   const loadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // VLC engine (iPhone/Apple TV, MKV & co.)
+  const [vlcForced, setVlcForced] = useState(false);
+  const [vlcPaused, setVlcPaused] = useState(false);
+  const [vlcKey, setVlcKey] = useState(0);
+  const vlcRef = useRef<any>(null);
+  const vlcTime = useRef({ cur: 0, dur: 0 });
+  const useVlc = needsVlc(payload, vlcForced) && !!vlcComponent();
 
   const isLive = !!payload?.request.isLive;
   const channels = payload?.channels;
@@ -113,13 +139,43 @@ export default function PlayerScreen() {
   const nextPayload = useMemo(() => payload?.next?.() ?? null, [payload]);
   const categoryName = currentChannel ? catalog?.categories.live.find((c) => c.id === currentChannel.categoryId)?.name : undefined;
 
-  const player = useVideoPlayer(initial ? toSource(initial) : null, (p) => {
+  const player = useVideoPlayer(toSource(initial, needsVlc(initial, false) && !!vlcComponent()), (p) => {
     p.timeUpdateEventInterval = 0.5;
     p.showNowPlayingNotification = true;
     p.keepScreenOnWhilePlaying = true;
     p.staysActiveInBackground = true;
     p.play();
   });
+
+  // ---------- engine: expo-video or VLC ----------
+  const eng = {
+    get time() {
+      return useVlc ? vlcTime.current.cur : player.currentTime || 0;
+    },
+    get duration() {
+      return useVlc ? vlcTime.current.dur : player.duration || 0;
+    },
+    get playing() {
+      return useVlc ? !vlcPaused : player.playing;
+    },
+    play() {
+      if (useVlc) setVlcPaused(false);
+      else player.play();
+    },
+    pause() {
+      if (useVlc) setVlcPaused(true);
+      else player.pause();
+    },
+    seekTo(sec: number) {
+      const t = Math.max(0, sec);
+      if (useVlc) {
+        const d = vlcTime.current.dur;
+        if (d > 0) vlcRef.current?.seek(Math.min(0.999, t / d));
+        vlcTime.current.cur = t;
+        setTime((x) => ({ ...x, cur: t }));
+      } else player.currentTime = t;
+    },
+  };
 
   // ---------- controls visibility ----------
   const showControls = useCallback(
@@ -162,15 +218,15 @@ export default function PlayerScreen() {
       const now = Date.now();
       if (!force && now - lastSave.current < 10000) return;
       lastSave.current = now;
-      const duration = isLive ? 0 : player.duration || 0;
+      const duration = isLive ? 0 : eng.duration;
       saveProgress({
         key: payload.request.historyKey ?? `${payload.history.kind}:${payload.history.itemId}`,
         ...payload.history,
-        position: isLive ? 0 : atEnd ? duration : player.currentTime || 0,
+        position: isLive ? 0 : atEnd ? duration : eng.time,
         duration,
       });
     },
-    [payload, player, isLive, saveProgress]
+    [payload, isLive, saveProgress, useVlc] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   useEffect(() => {
@@ -182,7 +238,7 @@ export default function PlayerScreen() {
   const describeError = useCallback(
     (message?: string) => {
       const ext = extOf(payload?.request.uri ?? '');
-      if (Platform.OS === 'ios' && !isLive && UNSUPPORTED_APPLE.includes(ext)) return { title: t('player.formatTitle'), text: t('player.formatText', { ext: ext.toUpperCase() }) };
+      if (Platform.OS === 'ios' && !isLive && UNSUPPORTED_APPLE.includes(ext) && !vlcComponent()) return { title: t('player.formatTitle'), text: t('player.formatText', { ext: ext.toUpperCase() }) };
       const m = String(message ?? '');
       if (/-1009|offline|network/i.test(m)) return { title: t('player.noNet') };
       if (/-1001|timed out|timeout/i.test(m)) return { title: t('player.timeout') };
@@ -202,8 +258,14 @@ export default function PlayerScreen() {
       setErrorMsg(null);
       setEndCard(null);
       setIntroReady(false);
+      setVlcForced(false);
+      setVlcPaused(false);
+      vlcTime.current = { cur: 0, dur: 0 };
+      setVlcKey((k) => k + 1);
       setPayload(next);
-      player.replaceAsync(toSource(next)).then(() => player.play());
+      const vlc = needsVlc(next, false) && !!vlcComponent();
+      if (vlc) player.pause();
+      player.replaceAsync(toSource(next, vlc)).then(() => !vlc && player.play());
     },
     [player, persist]
   );
@@ -220,6 +282,14 @@ export default function PlayerScreen() {
         player.replaceAsync(toSource(payload!)).then(() => player.play());
         return;
       }
+      // Apple player gave up: let VLC try the original address
+      if (Platform.OS === 'ios' && !useVlc && vlcComponent()) {
+        player.pause();
+        setStatus('loading');
+        setVlcForced(true);
+        setVlcKey((k) => k + 1);
+        return;
+      }
       if (isLive && lastGood.current && lastGood.current.request.uri !== payload?.request.uri) {
         const back = lastGood.current;
         setNotice(t('player.zapFailed', { name: back.request.title }));
@@ -230,17 +300,9 @@ export default function PlayerScreen() {
       setStatus('error');
       setErrorMsg(describeError(message));
     },
-    [payload, isLive, player, switchTo, describeError, t]
+    [payload, isLive, player, switchTo, describeError, t, useVlc]
   );
 
-  // Apple players cannot open MKV/AVI: show the format message right away (after trying the 2nd source)
-  useEffect(() => {
-    if (!payload || payload.request.isLive || Platform.OS !== 'ios') return;
-    if (UNSUPPORTED_APPLE.includes(extOf(payload.request.uri))) {
-      const alt = payload.request.altUri;
-      if (alt && !UNSUPPORTED_APPLE.includes(extOf(alt))) switchTo({ ...payload, request: { ...payload.request, uri: alt, altUri: undefined } });
-    }
-  }, [payload?.request.uri]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // loading watchdog: live 12 s
   useEffect(() => {
@@ -250,6 +312,7 @@ export default function PlayerScreen() {
 
   // ---------- player events ----------
   useEventListener(player, 'statusChange', ({ status: st, error }) => {
+    if (useVlc) return;
     if (st === 'readyToPlay') {
       setStatus('ready');
       setErrorMsg(null);
@@ -264,11 +327,13 @@ export default function PlayerScreen() {
   });
 
   useEventListener(player, 'playingChange', ({ isPlaying }) => {
+    if (useVlc) return;
     setPlaying(isPlaying);
     if (!isPlaying) persist(true);
   });
 
   useEventListener(player, 'timeUpdate', ({ currentTime, currentOffsetFromLive }) => {
+    if (useVlc) return;
     setTime({ cur: currentTime, dur: player.duration || 0, offset: currentOffsetFromLive ?? null });
     persist();
     // Up next: the end card appears 20 s before the end when the next episode is known
@@ -278,6 +343,7 @@ export default function PlayerScreen() {
   });
 
   useEventListener(player, 'playToEnd', () => {
+    if (useVlc) return;
     persist(true, true);
     if (isLive) return;
     setEndCard((e) => e ?? { next: nextPayload, countdown: nextPayload && settings.autoNext !== false ? 15 : null });
@@ -296,19 +362,20 @@ export default function PlayerScreen() {
 
   // ---------- actions ----------
   const togglePlay = () => {
-    if (player.playing) player.pause();
-    else player.play();
+    if (eng.playing) eng.pause();
+    else eng.play();
     showControls();
   };
   const seekBy = (sec: number) => {
-    const from = player.currentTime;
-    player.seekBy(sec);
+    const from = eng.time;
+    if (useVlc) eng.seekTo(from + sec);
+    else player.seekBy(sec);
     if (introKey) learnIntroEnd(introKey, from, from + sec);
     showControls();
   };
   const seekTo = (sec: number) => {
-    const from = player.currentTime;
-    player.currentTime = Math.max(0, sec);
+    const from = eng.time;
+    eng.seekTo(sec);
     if (introKey) learnIntroEnd(introKey, from, sec);
   };
   const goLive = () => {
@@ -337,7 +404,7 @@ export default function PlayerScreen() {
 
   const leave = useCallback(() => {
     persist(true);
-    player.pause();
+    eng.pause();
     router.back();
   }, [persist, player, router]);
 
@@ -398,7 +465,7 @@ export default function PlayerScreen() {
         onPanResponderMove: (e) => setScrub(Math.min(1, Math.max(0, e.nativeEvent.locationX / barWidth))),
         onPanResponderRelease: () => {
           setScrub((v) => {
-            if (v !== null) seekTo(v * (player.duration || 0));
+            if (v !== null) seekTo(v * eng.duration);
             return null;
           });
           showControls();
@@ -427,7 +494,41 @@ export default function PlayerScreen() {
 
   return (
     <View style={styles.root} {...pan.panHandlers}>
-      <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit={fit} allowsPictureInPicture={!isTV} />
+      {useVlc ? (
+        <VlcView
+          key={vlcKey}
+          refObj={vlcRef}
+          uri={payload.request.uri}
+          paused={vlcPaused}
+          fit={fit}
+          startAt={payload.startAt}
+          onReady={(dur) => {
+            vlcTime.current.dur = dur;
+            setStatus('ready');
+            setErrorMsg(null);
+            setPlaying(true);
+            lastGood.current = payload;
+            setTimeout(() => setIntroReady(true), 2000);
+          }}
+          onTime={(cur, dur) => {
+            vlcTime.current = { cur, dur };
+            setTime({ cur, dur, offset: null });
+            persist();
+            if (!isLive && nextPayload && dur > 60 && dur - cur <= 20 && !endCard) setEndCard({ next: nextPayload, countdown: settings.autoNext === false ? null : 15 });
+          }}
+          onPausedChange={(p) => setPlaying(!p)}
+          onEnd={() => {
+            persist(true, true);
+            if (!isLive) setEndCard((e) => e ?? { next: nextPayload, countdown: nextPayload && settings.autoNext !== false ? 15 : null });
+          }}
+          onError={() => {
+            setStatus('error');
+            setErrorMsg({ title: isLive ? t('player.noResponse') : t('player.error') });
+          }}
+        />
+      ) : (
+        <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit={fit} allowsPictureInPicture={!isTV} />
+      )}
 
       {/* tap layer */}
       <Pressable style={StyleSheet.absoluteFill} onPress={() => (visible ? hideControls() : showControls())} focusable={false} />
@@ -516,7 +617,7 @@ export default function PlayerScreen() {
                 ) : null}
                 <View style={styles.barTouch} {...seekPan.panHandlers}>
                   <View style={styles.barTrack}>
-                    <View style={[styles.barBuffer, { width: `${Math.min(100, dur ? ((player.bufferedPosition || 0) / dur) * 100 : 0)}%` }]} />
+                    <View style={[styles.barBuffer, { width: `${Math.min(100, dur ? ((useVlc ? 0 : player.bufferedPosition || 0) / dur) * 100 : 0)}%` }]} />
                     <View style={[styles.barFill, { width: `${progress * 100}%` }]} />
                     <View style={[styles.barKnob, { left: `${progress * 100}%` }]} />
                   </View>
@@ -621,8 +722,8 @@ export default function PlayerScreen() {
                 variant="secondary"
                 onPress={() => {
                   setEndCard(null);
-                  player.currentTime = 0;
-                  player.play();
+                  eng.seekTo(0);
+                  eng.play();
                 }}
               />
               <Button label={t('common.back')} variant="secondary" onPress={leave} />
@@ -637,8 +738,66 @@ export default function PlayerScreen() {
       ) : null}
 
       {/* settings menu */}
-      {menu === 'settings' ? <SettingsMenu player={player} isLive={isLive} fit={fit} setFit={setFit} onClose={() => setMenu(null)} /> : null}
+      {menu === 'settings' ? <SettingsMenu player={player} isLive={isLive || useVlc} fit={fit} setFit={setFit} onClose={() => setMenu(null)} /> : null}
     </View>
+  );
+}
+
+function VlcView({
+  refObj,
+  uri,
+  paused,
+  fit,
+  startAt,
+  onReady,
+  onTime,
+  onPausedChange,
+  onEnd,
+  onError,
+}: {
+  refObj: React.MutableRefObject<any>;
+  uri: string;
+  paused: boolean;
+  fit: VideoContentFit;
+  startAt?: number;
+  onReady: (durationSec: number) => void;
+  onTime: (cur: number, dur: number) => void;
+  onPausedChange: (paused: boolean) => void;
+  onEnd: () => void;
+  onError: () => void;
+}) {
+  const Comp = vlcComponent();
+  const ready = useRef(false);
+  const lastTick = useRef(0);
+  if (!Comp) return null;
+  return (
+    <Comp
+      ref={refObj}
+      style={StyleSheet.absoluteFill}
+      source={{ uri, initType: 2, initOptions: ['--network-caching=1500', `--http-user-agent=${USER_AGENT}`] }}
+      autoplay
+      paused={paused}
+      resizeMode={fit === 'fill' ? 'fill' : fit === 'cover' ? 'cover' : 'contain'}
+      playInBackground={false}
+      onPlaying={(e: any) => {
+        if (!ready.current) {
+          ready.current = true;
+          const dur = (e?.duration ?? 0) / 1000;
+          onReady(dur);
+          if (startAt && startAt > 10 && dur > 0) refObj.current?.seek(Math.min(0.99, (startAt - 2) / dur));
+        }
+        onPausedChange(false);
+      }}
+      onPaused={() => onPausedChange(true)}
+      onProgress={(e: any) => {
+        const now = Date.now();
+        if (now - lastTick.current < 450) return;
+        lastTick.current = now;
+        onTime((e?.currentTime ?? 0) / 1000, (e?.duration ?? 0) / 1000);
+      }}
+      onEnd={onEnd}
+      onError={onError}
+    />
   );
 }
 
