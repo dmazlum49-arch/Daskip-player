@@ -13,9 +13,11 @@ export type Settings = {
   liveFormat: 'auto' | 'm3u8' | 'ts';
   autoRefreshHours: number;
   hideAdult: boolean;
+  autoNext: boolean;
+  introButton: boolean;
 };
 
-export const DEFAULT_SETTINGS: Settings = { liveFormat: 'auto', autoRefreshHours: 24, hideAdult: true };
+export const DEFAULT_SETTINGS: Settings = { liveFormat: 'auto', autoRefreshHours: 24, hideAdult: true, autoNext: true, introButton: true };
 
 async function getJson<T>(key: string, fallback: T): Promise<T> {
   try {

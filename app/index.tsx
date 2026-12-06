@@ -8,22 +8,24 @@ import { FavoritesTab } from '../src/screens/FavoritesTab';
 import { HomeTab } from '../src/screens/HomeTab';
 import { LiveTab } from '../src/screens/LiveTab';
 import { VodTab } from '../src/screens/VodTab';
+import { useI18n } from '../src/i18n';
 import { useApp } from '../src/state/AppContext';
 import { body, colors, isTV, layout, primary, s, white } from '../src/theme';
 
 export type TabKey = 'home' | 'live' | 'movies' | 'series' | 'favorites';
 
 const TABS: { key: TabKey; label: string; icon: IconName }[] = [
-  { key: 'home', label: 'Home', icon: 'home' },
-  { key: 'live', label: 'Live-TV', icon: 'tv' },
-  { key: 'movies', label: 'Filme', icon: 'film' },
-  { key: 'series', label: 'Serien', icon: 'series' },
-  { key: 'favorites', label: 'Favoriten', icon: 'heart' },
+  { key: 'home', label: 'nav.home', icon: 'home' },
+  { key: 'live', label: 'nav.live', icon: 'tv' },
+  { key: 'movies', label: 'nav.movies', icon: 'film' },
+  { key: 'series', label: 'nav.series', icon: 'series' },
+  { key: 'favorites', label: 'nav.favorites', icon: 'heart' },
 ];
 
 export default function Main() {
   const { booting, source, catalog, loadingLabel, error, reloadCatalog } = useApp();
   const [tab, setTab] = useState<TabKey>('home');
+  const { t: t_ } = useI18n();
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
@@ -35,12 +37,12 @@ export default function Main() {
         <Logo size={36} />
         <Text style={[body(14), { color: white(0.8), marginTop: 24, textAlign: 'center', maxWidth: 420 }]}>{error}</Text>
         <View style={{ flexDirection: 'row', gap: 10, marginTop: 20 }}>
-          <Button label="Erneut versuchen" icon="refresh" onPress={() => reloadCatalog().catch(() => {})} hasTVPreferredFocus />
-          <Button label="Einstellungen" variant="secondary" onPress={() => router.push('/settings')} />
+          <Button label={t_('movies.retry')} icon="refresh" onPress={() => reloadCatalog().catch(() => {})} hasTVPreferredFocus />
+          <Button label={t_('nav.settings')} variant="secondary" onPress={() => router.push('/settings')} />
         </View>
       </View>
     ) : (
-      <Loading label={loadingLabel ?? 'Playlist wird geladen …'} />
+      <Loading label={loadingLabel ?? t_('playlist.loading')} />
     );
   }
 
@@ -78,7 +80,7 @@ export default function Main() {
                   {(focused) => (
                     <>
                       <Icon name={t.icon} size={s(16)} color={focused ? colors.onPrimary : active ? colors.primary : white(0.55)} />
-                      <Text style={[body(13.5, 700), { color: focused ? colors.onPrimary : active ? colors.primary : white(0.55) }]}>{t.label}</Text>
+                      <Text style={[body(13.5, 700), { color: focused ? colors.onPrimary : active ? colors.primary : white(0.55) }]}>{t_(t.label)}</Text>
                     </>
                   )}
                 </Focusable>
@@ -86,8 +88,8 @@ export default function Main() {
             })}
           </View>
           <View style={{ flexDirection: 'row', gap: 8 }}>
-            <IconButton name="search" variant="filled" onPress={() => router.push('/search')} accessibilityLabel="Suche" />
-            <IconButton name="settings" variant="filled" onPress={() => router.push('/settings')} accessibilityLabel="Einstellungen" />
+            <IconButton name="search" variant="filled" onPress={() => router.push('/search')} accessibilityLabel={t_('nav.search')} />
+            <IconButton name="settings" variant="filled" onPress={() => router.push('/settings')} accessibilityLabel={t_('nav.settings')} />
           </View>
         </View>
         <View style={{ flex: 1 }}>{content}</View>
@@ -101,8 +103,8 @@ export default function Main() {
       <View pointerEvents="box-none" style={[styles.header, { paddingTop: insets.top + 8 }]}>
         <Logo size={28} />
         <View style={{ flexDirection: 'row', gap: 4 }}>
-          <IconButton name="search" onPress={() => router.push('/search')} accessibilityLabel="Suche" />
-          <IconButton name="settings" onPress={() => router.push('/settings')} accessibilityLabel="Einstellungen" />
+          <IconButton name="search" onPress={() => router.push('/search')} accessibilityLabel={t_('nav.search')} />
+          <IconButton name="settings" onPress={() => router.push('/settings')} accessibilityLabel={t_('nav.settings')} />
         </View>
       </View>
       <View pointerEvents="box-none" style={[styles.navWrap, { paddingBottom: insets.bottom + 10 }]}>
@@ -113,7 +115,7 @@ export default function Main() {
               <Focusable key={t.key} onPress={() => setTab(t.key)} style={[styles.tabItem, active && styles.tabItemActive]}>
                 <Icon name={t.icon} size={18} color={active ? colors.primary : white(0.45)} />
                 <Text style={[body(10, 700), { color: active ? colors.primary : white(0.45), letterSpacing: -0.2 }]} numberOfLines={1}>
-                  {t.label}
+                  {t_(t.label)}
                 </Text>
               </Focusable>
             );

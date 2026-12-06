@@ -8,6 +8,7 @@ import React from 'react';
 import { View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Ambient } from '../src/components/Ambient';
+import { I18nProvider } from '../src/i18n';
 import { AppProvider } from '../src/state/AppContext';
 import { colors } from '../src/theme';
 
@@ -36,6 +37,7 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <ThemeProvider value={theme}>
+      <I18nProvider>
       <AppProvider>
         <StatusBar style="light" />
         <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -53,6 +55,7 @@ export default function RootLayout() {
           </Stack>
         </View>
       </AppProvider>
+      </I18nProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );

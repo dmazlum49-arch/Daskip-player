@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Chip, IconButton } from '../src/components/ui';
+import { LANGUAGES, useI18n } from '../src/i18n';
 import { useApp } from '../src/state/AppContext';
 import { colors, font, isTV, layout, radius, s } from '../src/theme';
 import { DeviceCard } from './login';
@@ -36,6 +37,7 @@ const fmtDate = (v?: string) => {
 export default function Settings() {
   const { playlist, playlists, catalog, settings, updateSettings, refresh, reloadCatalog, selectPlaylist, removePlaylist, loadingLabel } = useApp();
   const router = useRouter();
+  const { t, lang, setLang } = useI18n();
   const insets = useSafeAreaInsets();
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -61,7 +63,7 @@ export default function Settings() {
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ paddingTop: isTV ? s(30) : insets.top + 8, paddingBottom: 60 }}>
       <View style={styles.header}>
         {!isTV ? <IconButton name="back" onPress={() => router.back()} /> : null}
-        <Text style={styles.title}>Einstellungen</Text>
+        <Text style={styles.title}>{t('nav.settings')}</Text>
       </View>
 
       <Section title="Playlist">
@@ -107,10 +109,32 @@ export default function Settings() {
         <DeviceCard compact />
       </Section>
 
-      <Section title="Jugendschutz">
+      <Section title={t('settings.language')}>
+        <Text style={styles.help}>{t('settings.languageHint')}</Text>
         <View style={styles.chips}>
-          <Chip label="Erwachsenen-Kategorien ausblenden" selected={settings.hideAdult} onPress={() => updateSettings({ hideAdult: true })} />
-          <Chip label="Anzeigen" selected={!settings.hideAdult} onPress={() => updateSettings({ hideAdult: false })} />
+          {LANGUAGES.map((l) => (
+            <Chip key={l.code} label={`${l.flag}  ${l.name}`} selected={lang === l.code} onPress={() => setLang(l.code)} />
+          ))}
+        </View>
+      </Section>
+
+      <Section title={t('settings.playerOptions')}>
+        <Text style={styles.help}>{t('settings.autoNext')}</Text>
+        <View style={styles.chips}>
+          <Chip label={t('settings.on')} selected={settings.autoNext} onPress={() => updateSettings({ autoNext: true })} />
+          <Chip label={t('settings.off')} selected={!settings.autoNext} onPress={() => updateSettings({ autoNext: false })} />
+        </View>
+        <Text style={[styles.help, { marginTop: 14 }]}>{t('settings.introButton')}</Text>
+        <View style={styles.chips}>
+          <Chip label={t('settings.on')} selected={settings.introButton} onPress={() => updateSettings({ introButton: true })} />
+          <Chip label={t('settings.off')} selected={!settings.introButton} onPress={() => updateSettings({ introButton: false })} />
+        </View>
+      </Section>
+
+      <Section title={t('settings.adult')}>
+        <View style={styles.chips}>
+          <Chip label={t('settings.adultHide')} selected={settings.hideAdult} onPress={() => updateSettings({ hideAdult: true })} />
+          <Chip label={t('settings.adultShow')} selected={!settings.hideAdult} onPress={() => updateSettings({ hideAdult: false })} />
         </View>
       </Section>
 

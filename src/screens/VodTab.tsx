@@ -6,6 +6,7 @@ import { Icon } from '../components/Icon';
 import { Button, Chip, Empty, Hero, IconButton, PosterCard, TrendRow } from '../components/ui';
 import { dedupeKey } from '../lib/clean';
 import type { Movie, Series } from '../lib/types';
+import { useI18n } from '../i18n';
 import { favKey, useApp } from '../state/AppContext';
 import { openPlayer } from '../state/player';
 import { body, colors, display, isTV, layout, radius, s, white } from '../theme';
@@ -13,10 +14,10 @@ import { BOTTOM_PAD, byScore } from './HomeTab';
 
 type Sort = 'popular' | 'new' | 'az' | 'year';
 const SORTS: { key: Sort; label: string }[] = [
-  { key: 'popular', label: 'Beliebt' },
-  { key: 'new', label: 'Neu' },
-  { key: 'az', label: 'A–Z' },
-  { key: 'year', label: 'Jahr' },
+  { key: 'popular', label: 'sort.popular' },
+  { key: 'new', label: 'sort.new' },
+  { key: 'az', label: 'sort.az' },
+  { key: 'year', label: 'sort.year' },
 ];
 const PAGE = 60;
 
@@ -34,6 +35,7 @@ export function VodTab({ kind, initialCategory }: { kind: 'movie' | 'series'; in
   const { catalog, movieStream } = useApp();
   const cat = catalog!;
   const router = useRouter();
+  const { t, fmt } = useI18n();
   const [category, setCategory] = useState<string | null>(initialCategory ?? null);
   const [sort, setSort] = useState<Sort>('popular');
   const [query, setQuery] = useState('');
@@ -45,7 +47,7 @@ export function VodTab({ kind, initialCategory }: { kind: 'movie' | 'series'; in
   const newest = (kind === 'movie' ? cat.movies : cat.series) as (Movie | Series)[];
   const popular = (kind === 'movie' ? cat.moviesByScore : cat.seriesByScore) as (Movie | Series)[];
   const categories = kind === 'movie' ? cat.categories.movie : cat.categories.series;
-  const label = kind === 'movie' ? 'Filme' : 'Serien';
+  const label = kind === 'movie' ? t('movies.title') : t('series.title');
 
   // Spotlight: the 30 newest titles with an image, top 5 by score. Trend: next best 10, different titles.
   const { spotlight, trend } = useMemo(() => {
@@ -109,7 +111,7 @@ export function VodTab({ kind, initialCategory }: { kind: 'movie' | 'series'; in
 
       <View style={{ paddingHorizontal: layout.padX, marginTop: s(28) }}>
         <Text style={[display(isTV ? 36 : 28, 700), { color: '#fff', letterSpacing: -0.6 }]}>{catName ?? label}</Text>
-        <Text style={[body(13.5), { color: colors.muted, marginTop: 4 }]}>{items.length.toLocaleString('de-DE')} Titel</Text>
+        <Text style={[body(13.5), { color: colors.muted, marginTop: 4 }]}>{t('library.titles', { n: fmt(items.length) })}</Text>
         <View style={styles.filterRow}>
           <View style={styles.search}>
             <Icon name="search" size={s(16)} color={white(0.4)} />
@@ -119,7 +121,7 @@ export function VodTab({ kind, initialCategory }: { kind: 'movie' | 'series'; in
                 setQuery(v);
                 setLimit(PAGE);
               }}
-              placeholder={`${label} durchsuchen`}
+              placeholder={t('library.searchIn', { label })}
               placeholderTextColor={white(0.3)}
               style={[body(14), styles.searchInput]}
               autoCorrect={false}
@@ -138,12 +140,12 @@ export function VodTab({ kind, initialCategory }: { kind: 'movie' | 'series'; in
         contentContainerStyle={{ paddingHorizontal: layout.padX, gap: 8, paddingVertical: 12 }}
         ListFooterComponent={
           <View style={{ marginLeft: 8 }}>
-            <Chip label={catName ? `Genre: ${catName}` : 'Genre'} icon="grid" selected={category !== null || showGenres} onPress={() => setShowGenres((v) => !v)} />
+            <Chip label={catName ? `${t('library.genre')}: ${catName}` : t('library.genre')} icon="grid" selected={category !== null || showGenres} onPress={() => setShowGenres((v) => !v)} />
           </View>
         }
         renderItem={({ item }) => (
           <Chip
-            label={item.label}
+            label={t(item.label)}
             selected={sort === item.key}
             onPress={() => {
               setSort(item.key);
@@ -155,7 +157,7 @@ export function VodTab({ kind, initialCategory }: { kind: 'movie' | 'series'; in
       {showGenres ? (
         <FlatList
           horizontal
-          data={[{ id: null as string | null, name: 'Alle', count: newest.length }, ...categories]}
+          data={[{ id: null as string | null, name: t('common.all'), count: newest.length }, ...categories]}
           keyExtractor={(c) => c.id ?? '__all'}
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{ paddingHorizontal: layout.padX, gap: 8, paddingBottom: 12 }}
@@ -181,11 +183,11 @@ export function VodTab({ kind, initialCategory }: { kind: 'movie' | 'series'; in
       data={rows}
       keyExtractor={(r, i) => `${r[0]?.id ?? 'e'}-${i}`}
       ListHeaderComponent={header}
-      ListEmptyComponent={<Empty title={q ? 'Nichts gefunden' : 'Hier ist noch nichts'} text={q ? `Keine Treffer für „${q}“.` : undefined} />}
+      ListEmptyComponent={<Empty title={q ? t('search.noResults', { q }) : t('library.empty')} />}
       ListFooterComponent={
         items.length > limit ? (
           <View style={{ alignItems: 'center', paddingVertical: 20 }}>
-            <Button label={`Mehr anzeigen (${(items.length - limit).toLocaleString('de-DE')})`} variant="secondary" onPress={() => setLimit((l) => l + PAGE)} />
+            <Button label={`${t('common.more')} (${fmt(items.length - limit)})`} variant="secondary" onPress={() => setLimit((l) => l + PAGE)} />
           </View>
         ) : null
       }

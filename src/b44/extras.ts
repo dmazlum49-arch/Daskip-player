@@ -110,6 +110,7 @@ const looksGerman = (t: string) => (t.match(GERMAN_HINT)?.length ?? 0) >= 3;
 
 /** Translates texts into the app language (batches of 12). Returns the translation or the original. */
 export async function translateTexts(lang: string, texts: string[]): Promise<string[]> {
+  lang = require('../i18n').currentLang ?? lang;
   if (lang === 'en' || !LANG_NAMES[lang]) return texts;
   const bucketName = `plots-${lang}`;
   const saved = await store(bucketName);

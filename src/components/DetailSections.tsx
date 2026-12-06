@@ -6,6 +6,7 @@ import { castPhotos } from '../b44/extras';
 import type { PreparedCatalog } from '../lib/catalog';
 import type { CastMember, Movie, Series } from '../lib/types';
 import { body, colors, display, isTV, layout, s, white } from '../theme';
+import { useI18n } from '../i18n';
 import { Focusable, PosterRow } from './ui';
 
 export function GenrePills({ genres }: { genres: string[] }) {
@@ -36,6 +37,7 @@ function initials(name: string) {
 
 export function CastRow({ cast, crew }: { cast?: CastMember[]; crew?: { role: string; names: string[] }[] }) {
   const router = useRouter();
+  const { t } = useI18n();
   const [photos, setPhotos] = useState<Record<string, string>>({});
   const list = (cast ?? []).slice(0, 20);
   useEffect(() => {
@@ -51,7 +53,7 @@ export function CastRow({ cast, crew }: { cast?: CastMember[]; crew?: { role: st
   const size = s(isTV ? 72 : 64);
   return (
     <View>
-      <BlockTitle>Besetzung & Crew</BlockTitle>
+      <BlockTitle>{t('detail.castCrew')}</BlockTitle>
       {list.length ? (
         <FlatList
           horizontal
@@ -100,11 +102,12 @@ export function CastRow({ cast, crew }: { cast?: CastMember[]; crew?: { role: st
 }
 
 export function FactsList({ facts }: { facts: [string, string | undefined][] }) {
+  const { t } = useI18n();
   const rows = facts.filter(([, v]) => v);
   if (!rows.length) return null;
   return (
     <View>
-      <BlockTitle>Fakten</BlockTitle>
+      <BlockTitle>{t('detail.facts')}</BlockTitle>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 10 }}>
         {rows.map(([k, v]) => (
           <View key={k} style={{ width: '50%', paddingRight: 12 }}>
@@ -144,6 +147,7 @@ export function similarTitles(cat: PreparedCatalog, item: Movie | Series, limit 
 
 export function SimilarRow({ cat, item, replace }: { cat: PreparedCatalog; item: Movie | Series; replace?: boolean }) {
   const router = useRouter();
+  const { t } = useI18n();
   const [list, setList] = useState<(Movie | Series)[]>([]);
   useEffect(() => {
     // compute after the first paint, the pool can be large
@@ -153,7 +157,7 @@ export function SimilarRow({ cat, item, replace }: { cat: PreparedCatalog; item:
   return (
     <View style={{ marginHorizontal: -layout.padX, marginTop: 14 }}>
       <PosterRow
-        title="Das könnte dir auch gefallen"
+        title={t('detail.similar')}
         items={list}
         onPress={(i) => {
           const path = i.kind === 'movie' ? `/movie/${i.id}` : `/series/${i.id}`;

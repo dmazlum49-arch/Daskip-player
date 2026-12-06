@@ -41,3 +41,11 @@ test('episode names and trailer ids like the web app', () => {
   assert.equal(youtubeId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
   assert.equal(youtubeId('https://youtu.be/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
 });
+
+import { translate } from '../src/i18n/index';
+test('translations fall back like the web app', () => {
+  assert.equal(translate('de', 'nav.movies'), 'Filme');
+  assert.equal(translate('tr', 'detail.play'), 'Oynat');
+  assert.equal(translate('tr', 'settings.adultHide'), 'Hide adult categories');
+  assert.equal(translate('de', 'live.count', { n: 5 }), '5 Sender');
+});

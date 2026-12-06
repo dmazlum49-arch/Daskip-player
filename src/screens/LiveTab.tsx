@@ -7,6 +7,7 @@ import { Icon } from '../components/Icon';
 import { Button, ChannelLogo, ChannelRow, Chip, Empty, Focusable, IconButton, LiveCard, SectionHeader } from '../components/ui';
 import { dedupeKey } from '../lib/clean';
 import type { LiveChannel } from '../lib/types';
+import { useI18n } from '../i18n';
 import { favKey, useApp } from '../state/AppContext';
 import { openPlayer } from '../state/player';
 import { body, colors, display, isTV, layout, primary, radius, s, white } from '../theme';
@@ -14,11 +15,11 @@ import { BOTTOM_PAD } from './HomeTab';
 
 // Category groups, 1:1 from the web app (src/lib/liveGroups.js)
 const GROUPS = [
-  { key: 'sport', label: 'Sport', match: /sport|fussball|fußball|football|soccer|tennis|nba|nfl|motorsport|formel|eurosport/i },
-  { key: 'news', label: 'Nachrichten', match: /news|nachrichten|info|politik|wirtschaft|wetter/i },
-  { key: 'movies', label: 'Filme', match: /film|kino|cinema|movie|vod/i },
-  { key: 'series', label: 'Serien', match: /serie|series/i },
-  { key: 'kids', label: 'Kinder', match: /kids|kinder|cartoon|animation|family|familie|junior/i },
+  { key: 'sport', label: 'live.group.sport', match: /sport|fussball|fußball|football|soccer|tennis|nba|nfl|motorsport|formel|eurosport/i },
+  { key: 'news', label: 'live.group.news', match: /news|nachrichten|info|politik|wirtschaft|wetter/i },
+  { key: 'movies', label: 'live.group.movies', match: /film|kino|cinema|movie|vod/i },
+  { key: 'series', label: 'live.group.series', match: /serie|series/i },
+  { key: 'kids', label: 'live.group.kids', match: /kids|kinder|cartoon|animation|family|familie|junior/i },
 ];
 
 type Filter = { type: 'all' } | { type: 'fav' } | { type: 'recent' } | { type: 'cat'; id: string };
@@ -27,6 +28,7 @@ const ORDER_LABEL: Record<Order, string> = { nr: 'Nr.', az: 'A–Z', recent: 'Zu
 
 function LiveHeroCard({ ch, width, onPlay }: { ch: LiveChannel; width: number; onPlay: () => void }) {
   const { favorites, toggleFavorite, catalog } = useApp();
+  const { t } = useI18n();
   const fav = favorites.has(favKey(ch));
   const cat = catalog?.categories.live.find((c) => c.id === ch.categoryId)?.name;
   return (
@@ -47,7 +49,7 @@ function LiveHeroCard({ ch, width, onPlay }: { ch: LiveChannel; width: number; o
           {[cat, ch.quality && ch.quality !== 'SD' ? ch.quality : null].filter(Boolean).join(' · ')}
         </Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 18 }}>
-          <Button label="Jetzt ansehen" icon="play" compact onPress={onPlay} />
+          <Button label={t('live.watchNow')} icon="play" compact onPress={onPlay} />
           <IconButton name={fav ? 'heartFilled' : 'heart'} active={fav} variant="filled" onPress={() => toggleFavorite(favKey(ch))} />
         </View>
       </View>
@@ -59,6 +61,7 @@ export function LiveTab() {
   const { catalog, favorites, history, liveStream } = useApp();
   const cat = catalog!;
   const router = useRouter();
+  const { t, fmt } = useI18n();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const [group, setGroup] = useState<string | null>(null);
@@ -165,7 +168,7 @@ export function LiveTab() {
       {groups.length ? (
         <FlatList
           horizontal
-          data={[{ key: null as string | null, label: 'Alle', count: cat.live.length }, ...groups.map((g) => ({ key: g.key as string | null, label: g.label, count: g.count }))]}
+          data={[{ key: null as string | null, label: t('common.all'), count: cat.live.length }, ...groups.map((g) => ({ key: g.key as string | null, label: t(g.label), count: g.count }))]}
           keyExtractor={(g) => g.key ?? '__all'}
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{ paddingHorizontal: layout.padX, gap: 8, paddingVertical: 16 }}
@@ -185,7 +188,7 @@ export function LiveTab() {
         <View style={{ height: 16 }} />
       )}
 
-      <SectionHeader title="Jetzt live" action="Alle anzeigen" onAction={() => listRef.current?.scrollToIndex?.({ index: 0, animated: true })} />
+      <SectionHeader title={t('live.now')} action={t('live.showAll')} onAction={() => listRef.current?.scrollToIndex?.({ index: 0, animated: true })} />
       <FlatList
         horizontal
         data={nowLive}
@@ -198,7 +201,7 @@ export function LiveTab() {
 
       <View style={styles.listHead}>
         <Text style={[display(isTV ? 22 : 20, 600), { color: '#fff' }]}>
-          Senderliste <Text style={{ color: white(0.3) }}>({channels.length.toLocaleString('de-DE')})</Text>
+          {t('live.senderList')} <Text style={{ color: white(0.3) }}>({fmt(channels.length)})</Text>
         </Text>
         <View style={{ flexDirection: 'row', gap: 6 }}>
           <IconButton name="list" active={!grid} variant="filled" onPress={() => setGrid(false)} />
@@ -211,7 +214,7 @@ export function LiveTab() {
           <TextInput
             value={query}
             onChangeText={setQuery}
-            placeholder="Sender suchen …"
+            placeholder={`${t('live.searchPlaceholder')} …`}
             placeholderTextColor={white(0.3)}
             style={[body(14), styles.searchInput]}
             autoCorrect={false}
@@ -225,9 +228,9 @@ export function LiveTab() {
       <FlatList
         horizontal
         data={[
-          { key: 'all', label: 'Alle', count: base.length, f: { type: 'all' } as Filter },
-          { key: 'fav', label: 'Favoriten', count: base.filter((c) => favorites.has(favKey(c))).length, f: { type: 'fav' } as Filter },
-          { key: 'recent', label: 'Zuletzt', count: recentIds.length, f: { type: 'recent' } as Filter },
+          { key: 'all', label: t('common.all'), count: base.length, f: { type: 'all' } as Filter },
+          { key: 'fav', label: t('nav.favorites'), count: base.filter((c) => favorites.has(favKey(c))).length, f: { type: 'fav' } as Filter },
+          { key: 'recent', label: t('live.recent'), count: recentIds.length, f: { type: 'recent' } as Filter },
         ]}
         keyExtractor={(c) => c.key}
         showsHorizontalScrollIndicator={false}
@@ -256,7 +259,7 @@ export function LiveTab() {
   const empty = (
     <Empty
       icon="tv"
-      title={filter.type === 'fav' ? 'Noch keine Favoriten' : 'Keine Sender gefunden'}
+      title={filter.type === 'fav' ? t('fav.title') : t('live.none')}
       text={filter.type === 'fav' ? 'Tippe auf das Herz neben einem Sender, um ihn hier zu speichern.' : undefined}
       action="Filter zurücksetzen"
       onAction={() => {

@@ -7,6 +7,7 @@ import { CastRow, FactsList, GenrePills, SimilarRow } from '../../src/components
 import { Trailer, trailersSupported, type TrailerHandle } from '../../src/components/Trailer';
 import { Button, Chip, cleanGenre, Empty, Focusable, IconButton, ProgressBar } from '../../src/components/ui';
 import type { Movie, MovieInfo } from '../../src/lib/types';
+import { useI18n } from '../../src/i18n';
 import { favKey, useApp } from '../../src/state/AppContext';
 import { openPlayer } from '../../src/state/player';
 import { body, colors, s, white } from '../../src/theme';
@@ -22,6 +23,7 @@ export default function MovieScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { catalog, getMovieInfo, movieStream, favorites, toggleFavorite, history, refresh } = useApp();
   const router = useRouter();
+  const { t } = useI18n();
   const base = catalog?.movieById.get(String(id));
   const main = useMemo(() => catalog?.movies.find((m) => m.id === base?.id || m.alternates?.some((a) => a.id === base?.id)) ?? base, [catalog, base]);
   const versions = useMemo(() => (main ? [main, ...(main.alternates ?? [])] : []), [main]);
@@ -95,7 +97,7 @@ export default function MovieScreen() {
     <DetailLayout
       backdrop={info?.backdrop ?? version.backdrop}
       poster={version.poster}
-      badge="FILM"
+      badge={t('label.movie').toUpperCase()}
       title={main.name}
       originalTitle={info?.originalTitle}
       meta={[year?.toString(), info?.duration, info?.age ? `ab ${info.age}` : null, rating ? `★ ${rating.toFixed(1).replace('.', ',')}` : null, ...genres.slice(0, 2)]}
@@ -106,36 +108,36 @@ export default function MovieScreen() {
       {loading && !info ? <ActivityIndicator color={colors.primary} style={{ marginTop: 16, alignSelf: 'flex-start' }} /> : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 24, alignItems: 'center' }}>
         <Button
-          label={started ? `Weiter bei ${fmtClock(progress!.position)}` : 'Abspielen'}
+          label={started ? t('detail.resumeAt', { t: fmtClock(progress!.position) }) : t('detail.play')}
           icon="play"
           onPress={() => play(false)}
           hasTVPreferredFocus
           disabled={!version.url}
         />
-        {started ? <IconButton name="refresh" variant="filled" onPress={() => play(true)} accessibilityLabel="Von vorn" /> : null}
+        {started ? <IconButton name="refresh" variant="filled" onPress={() => play(true)} accessibilityLabel={t('detail.restart')} /> : null}
         {trailer ? <IconButton name={muted ? 'volumeOff' : 'volume'} variant="filled" onPress={toggleSound} accessibilityLabel="Trailer mit Ton" /> : null}
         <IconButton name={fav ? 'heartFilled' : 'heart'} active={fav} variant="filled" onPress={() => toggleFavorite(favKey(main))} accessibilityLabel={fav ? 'Aus Favoriten entfernen' : 'Zu Favoriten hinzufügen'} />
       </View>
       {started && progress!.duration ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 14 }}>
           <ProgressBar value={progress!.position / progress!.duration} style={{ width: s(240) }} />
-          <Text style={[body(12, 600), { color: white(0.6) }]}>noch {Math.max(1, Math.round((progress!.duration - progress!.position) / 60))} Min.</Text>
+          <Text style={[body(12, 600), { color: white(0.6) }]}>{t('detail.left', { n: Math.max(1, Math.round((progress!.duration - progress!.position) / 60)) })}</Text>
         </View>
       ) : null}
       {!version.url ? (
         <Focusable onPress={() => refresh().catch(() => {})} style={{ marginTop: 14 }}>
           <Text style={[body(13), { color: colors.warning }]}>
-            Für diesen Titel ist keine Quelle verfügbar. <Text style={{ textDecorationLine: 'underline' }}>Playlist aktualisieren</Text>
+            {t('detail.noSource')} <Text style={{ textDecorationLine: 'underline' }}>{t('detail.updatePlaylist')}</Text>
           </Text>
         </Focusable>
       ) : null}
 
       {versions.length > 1 ? (
         <View style={{ marginTop: 22 }}>
-          <Text style={[body(12), { color: white(0.45), marginBottom: 8 }]}>Versionen</Text>
+          <Text style={[body(12), { color: white(0.45), marginBottom: 8 }]}>{t('detail.versions')}</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {versions.map((v, i) => (
-              <Chip key={v.id} label={`Version ${i + 1}${v.ext ? ` · ${v.ext.toUpperCase()}` : ''}`} selected={v.id === version.id} onPress={() => setVersion(v)} />
+              <Chip key={v.id} label={`${t('detail.version', { n: i + 1 })}${v.ext ? ` · ${v.ext.toUpperCase()}` : ''}`} selected={v.id === version.id} onPress={() => setVersion(v)} />
             ))}
           </View>
         </View>
@@ -145,12 +147,12 @@ export default function MovieScreen() {
       <CastRow cast={info?.castList} crew={info?.crew} />
       <FactsList
         facts={[
-          ['Land', info?.country],
-          ['Erschienen', year ? String(year) : undefined],
+          [t('facts.country'), info?.country],
+          [t('facts.released'), year ? String(year) : undefined],
           ['Laufzeit', info?.duration],
           ['Bewertung', rating ? `★ ${rating.toFixed(1).replace('.', ',')}` : undefined],
           ['Alter', info?.age ? `ab ${info.age}` : undefined],
-          ['Regie', info?.director],
+          [t('roles.director'), info?.director],
         ]}
       />
       <SimilarRow cat={catalog} item={main} replace />

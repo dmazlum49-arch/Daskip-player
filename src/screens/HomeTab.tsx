@@ -5,6 +5,7 @@ import type { TabKey } from '../../app/index';
 import { Icon } from '../components/Icon';
 import { Button, ContinueRow, ErrorBox, Hero, LiveRow, PosterRow, RowFrame } from '../components/ui';
 import type { HistoryEntry, LiveChannel, Movie, Series } from '../lib/types';
+import { useI18n } from '../i18n';
 import { favKey, useApp } from '../state/AppContext';
 import { openPlayer } from '../state/player';
 import { body, colors, display, isTV, layout, s, white } from '../theme';
@@ -21,6 +22,7 @@ export function pickFeatured<T extends Movie | Series>(list: T[], n = 5): T[] {
 export function HomeTab({ onNavigate }: { onNavigate: (t: TabKey) => void }) {
   const { catalog, history, favorites, liveStream, movieStream, error, reloadCatalog } = useApp();
   const router = useRouter();
+  const { t } = useI18n();
   const cat = catalog!;
 
   const { featured, popular, recent, shows } = useMemo(() => {
@@ -98,9 +100,9 @@ export function HomeTab({ onNavigate }: { onNavigate: (t: TabKey) => void }) {
         {error ? <ErrorBox message={error} onRetry={() => reloadCatalog().catch(() => {})} /> : null}
         {empty ? (
           <View style={{ marginHorizontal: layout.padX, padding: 24, borderRadius: s(20), backgroundColor: colors.card, maxWidth: s(512) }}>
-            <Text style={[display(20, 600), { color: '#fff' }]}>Noch keine Inhalte</Text>
-            <Text style={[body(13.5), { color: colors.muted, marginTop: 8 }]}>In dieser Playlist wurden noch keine Sender, Filme oder Serien gefunden.</Text>
-            <Button label="Playlist verwalten" variant="secondary" compact onPress={() => router.push('/settings')} style={{ marginTop: 16, alignSelf: 'flex-start' }} />
+            <Text style={[display(20, 600), { color: '#fff' }]}>{t('home.emptyTitle')}</Text>
+            <Text style={[body(13.5), { color: colors.muted, marginTop: 8 }]}>{t('home.emptyText')}</Text>
+            <Button label={t('home.manage')} variant="secondary" compact onPress={() => router.push('/settings')} style={{ marginTop: 16, alignSelf: 'flex-start' }} />
           </View>
         ) : null}
         <ContinueRow
@@ -111,17 +113,17 @@ export function HomeTab({ onNavigate }: { onNavigate: (t: TabKey) => void }) {
             else openItem(item);
           }}
         />
-        <PosterRow title="Filme" items={popular} onPress={openItem} action="Alle" onAction={() => onNavigate('movies')} />
-        <PosterRow title="Zuletzt hinzugefügt" items={recent} onPress={openItem} />
-        <PosterRow title="Serien" items={shows} onPress={openItem} action="Alle" onAction={() => onNavigate('series')} />
-        <LiveRow title="Live-TV-Sender" channels={channels} onPress={(c) => playChannel(c, channels)} action="Alle" onAction={() => onNavigate('live')} />
+        <PosterRow title={t('nav.movies')} items={popular} onPress={openItem} action={t('common.all')} onAction={() => onNavigate('movies')} />
+        <PosterRow title={t('home.recent')} items={recent} onPress={openItem} />
+        <PosterRow title={t('nav.series')} items={shows} onPress={openItem} action={t('common.all')} onAction={() => onNavigate('series')} />
+        <LiveRow title={t('home.liveRow')} channels={channels} onPress={(c) => playChannel(c, channels)} action={t('common.all')} onAction={() => onNavigate('live')} />
         {favItems.length ? (
-          <PosterRow title="Meine Favoriten" items={favItems} onPress={openItem} />
+          <PosterRow title={t('home.favRow')} items={favItems} onPress={openItem} />
         ) : (
-          <RowFrame title="Meine Favoriten">
+          <RowFrame title={t('home.favRow')}>
             <View style={{ marginHorizontal: layout.padX, height: s(160), maxWidth: s(512), borderRadius: s(16), backgroundColor: colors.card, borderWidth: 1, borderColor: white(0.05), alignItems: 'center', justifyContent: 'center', padding: 20 }}>
               <Icon name="heart" size={s(24)} color={colors.primary} />
-              <Text style={[body(13.5), { color: colors.muted, textAlign: 'center', marginTop: 12 }]}>Markiere Filme, Serien oder Sender mit dem Herz, um sie hier zu sehen.</Text>
+              <Text style={[body(13.5), { color: colors.muted, textAlign: 'center', marginTop: 12 }]}>{t('home.favHint')}</Text>
             </View>
           </RowFrame>
         )}

@@ -9,6 +9,8 @@ import { Icon } from '../../src/components/Icon';
 import { Trailer, trailersSupported, type TrailerHandle } from '../../src/components/Trailer';
 import { Button, cleanGenre, Empty, ErrorBox, Focusable, IconButton, ProgressBar } from '../../src/components/ui';
 import type { Episode, HistoryEntry, Series, SeriesInfo } from '../../src/lib/types';
+import { useI18n, type Lang } from '../../src/i18n';
+import { translate } from '../../src/i18n';
 import { favKey, useApp } from '../../src/state/AppContext';
 import { openPlayer, type PlayerPayload } from '../../src/state/player';
 import { black, body, colors, display, isTV, primary, s, white } from '../../src/theme';
@@ -28,19 +30,21 @@ function seriesResume(episodes: Episode[], history: HistoryEntry[]): Resume {
   return { episode: episodes[index], mode: 'again' };
 }
 
-function resumeLabel(r: Resume) {
-  if (!r) return 'Abspielen';
+function resumeLabel(r: Resume, lang: Lang) {
+  const t = (k: string) => translate(lang, k);
+  if (!r) return t('detail.play');
   const tag = `S${r.episode.season} E${r.episode.episode}`;
-  if (r.mode === 'resume') return `Weiter ansehen · ${tag}`;
-  if (r.mode === 'next') return `Nächste Folge · ${tag}`;
-  if (r.mode === 'again') return `Erneut ansehen · ${tag}`;
-  return `${tag} · Abspielen`;
+  if (r.mode === 'resume') return `${t('home.continue')} · ${tag}`;
+  if (r.mode === 'next') return `${t('series.nextEpisode')} · ${tag}`;
+  if (r.mode === 'again') return `${t('series.watchAgain')} · ${tag}`;
+  return `${tag} · ${t('detail.play')}`;
 }
 
 export default function SeriesScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { catalog, getSeriesInfo, episodeStream, favorites, toggleFavorite, history } = useApp();
   const router = useRouter();
+  const { t, lang } = useI18n();
   const base = catalog?.seriesById.get(String(id));
   const main = useMemo(() => catalog?.series.find((x) => x.id === base?.id || x.alternates?.some((a) => a.id === base?.id)) ?? base, [catalog, base]);
   const [info, setInfo] = useState<SeriesInfo | null>(null);
@@ -102,7 +106,7 @@ export default function SeriesScreen() {
       });
     const unnamed = seasonEpisodes.filter((e) => !providerEpisodeName(e.title, main.name));
     if (unnamed.length && season !== null)
-      episodeNames({ title: main.name, year: main.year, season, numbers: unnamed.map((e) => e.episode), lang: 'de' }).then((names) => {
+      episodeNames({ title: main.name, year: main.year, season, numbers: unnamed.map((e) => e.episode), lang }).then((names) => {
         if (!alive) return;
         const m: Record<string, string> = {};
         for (const e of unnamed) if (names[e.episode]) m[e.id] = names[e.episode];
@@ -111,7 +115,7 @@ export default function SeriesScreen() {
     return () => {
       alive = false;
     };
-  }, [main, seasonEpisodes, season]);
+  }, [main, seasonEpisodes, season, lang]);
 
   useEffect(() => {
     if (!main || !trailersSupported) return;
@@ -125,7 +129,7 @@ export default function SeriesScreen() {
   if (!catalog || !main) return <Empty title="Serie nicht gefunden" />;
 
   const fav = favorites.has(favKey(main));
-  const epTitle = (e: Episode) => providerEpisodeName(e.title, main.name) || aiNames[e.id] || `Folge ${e.episode}`;
+  const epTitle = (e: Episode) => providerEpisodeName(e.title, main.name) || aiNames[e.id] || t('series.episode', { n: e.episode });
 
   const payloadFor = (series: Series, ep: Episode, startAt?: number): PlayerPayload => {
     const idx = episodes.findIndex((e) => e.id === ep.id);
@@ -155,11 +159,11 @@ export default function SeriesScreen() {
     <DetailLayout
       backdrop={info?.backdrop ?? main.backdrop}
       poster={main.poster}
-      badge="SERIEN"
+      badge={t('series.title').toUpperCase()}
       title={main.name}
       meta={[
         (info?.year ?? main.year)?.toString(),
-        info?.seasons.length ? `${info.seasons.length} Staffel${info.seasons.length > 1 ? 'n' : ''}` : null,
+        info?.seasons.length ? (info.seasons.length > 1 ? t('series.seasons', { n: info.seasons.length }) : t('series.season', { n: 1 })) : null,
         rating ? `★ ${rating.toFixed(1).replace('.', ',')}` : null,
         ...genres.slice(0, 2),
       ]}
@@ -169,23 +173,23 @@ export default function SeriesScreen() {
     >
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 24, alignItems: 'center' }}>
         {resume ? (
-          <Button label={resumeLabel(resume)} icon="play" hasTVPreferredFocus onPress={() => playEpisode(resume.episode, resume.mode === 'next' || resume.mode === 'again')} />
+          <Button label={resumeLabel(resume, lang)} icon="play" hasTVPreferredFocus onPress={() => playEpisode(resume.episode, resume.mode === 'next' || resume.mode === 'again')} />
         ) : null}
-        <Button label={fav ? 'Auf der Merkliste' : 'Zur Merkliste'} icon={fav ? 'heartFilled' : 'heart'} variant="secondary" onPress={() => toggleFavorite(favKey(main))} />
+        <Button label={fav ? t('detail.inFav') : t('detail.addFav')} icon={fav ? 'heartFilled' : 'heart'} variant="secondary" onPress={() => toggleFavorite(favKey(main))} />
       </View>
 
       {loading ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 22 }}>
           <ActivityIndicator color={colors.primary} />
-          <Text style={[body(13), { color: colors.muted }]}>Folgen werden geladen …</Text>
+          <Text style={[body(13), { color: colors.muted }]}>{t('series.loading')}</Text>
         </View>
       ) : null}
       {error ? (
         <View style={{ marginHorizontal: -20 }}>
-          <ErrorBox message={`Die Folgen konnten nicht geladen werden. ${error}`} onRetry={load} />
+          <ErrorBox message={`${t('series.episodesError')} ${error}`} onRetry={load} />
         </View>
       ) : null}
-      {info && !episodes.length && !error ? <Text style={[body(13.5), { color: colors.muted, marginTop: 20 }]}>Keine Folgen verfügbar. Bitte die Playlist in den Einstellungen aktualisieren.</Text> : null}
+      {info && !episodes.length && !error ? <Text style={[body(13.5), { color: colors.muted, marginTop: 20 }]}>{t('series.noEpisodes')}</Text> : null}
 
       {info && info.seasons.length > 1 ? (
         <FlatList
@@ -199,7 +203,7 @@ export default function SeriesScreen() {
             <Focusable onPress={() => setSeason(item)} onFocus={isTV ? () => setSeason(item) : undefined} style={{ paddingBottom: 8 }}>
               {(focused) => (
                 <>
-                  <Text style={[display(isTV ? 16 : 15, 600), { color: season === item || focused ? '#fff' : white(0.45) }]}>Staffel {item}</Text>
+                  <Text style={[display(isTV ? 16 : 15, 600), { color: season === item || focused ? '#fff' : white(0.45) }]}>{t('series.season', { n: item })}</Text>
                   <View style={{ height: 3, borderRadius: 2, marginTop: 6, backgroundColor: season === item ? colors.primary : focused ? white(0.3) : 'transparent' }} />
                 </>
               )}
@@ -218,7 +222,7 @@ export default function SeriesScreen() {
             <Focusable key={ep.id} onPress={() => playEpisode(ep)} style={[styles.episode, next && styles.episodeNext]} focusedStyle={styles.episodeFocused}>
               {(focused) => (
                 <>
-                  {next ? <Text style={[body(9.5, 800), { color: colors.primary, letterSpacing: 1.6, marginBottom: 10 }]}>ALS NÄCHSTES</Text> : null}
+                  {next ? <Text style={[body(9.5, 800), { color: colors.primary, letterSpacing: 1.6, marginBottom: 10 }]}>{t('series.upNextBadge')}</Text> : null}
                   <View style={{ flexDirection: 'row', gap: 14 }}>
                     <View style={styles.thumb}>
                       {img ? (
@@ -242,7 +246,7 @@ export default function SeriesScreen() {
                       </Text>
                       {ep.duration || (h && !next) ? (
                         <Text style={[body(11.5), { color: colors.muted, marginTop: 3 }]} numberOfLines={1}>
-                          {[ep.duration, h && h.duration && h.position / h.duration < 0.95 ? 'Weiter ansehen' : null].filter(Boolean).join(' · ')}
+                          {[ep.duration, h && h.duration && h.position / h.duration < 0.95 ? t('series.resume') : null].filter(Boolean).join(' · ')}
                         </Text>
                       ) : null}
                       {desc ? (

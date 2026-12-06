@@ -6,6 +6,7 @@ import { Animated, Easing, ScrollView, StyleSheet, Text, useWindowDimensions, Vi
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { body, colors, display, isTV, layout, s, white } from '../theme';
 import { Icon } from './Icon';
+import { useI18n } from '../i18n';
 import { Focusable, IconButton } from './ui';
 
 export function DetailLayout({
@@ -34,6 +35,7 @@ export function DetailLayout({
   children?: React.ReactNode;
 }) {
   const router = useRouter();
+  const { t } = useI18n();
   const insets = useSafeAreaInsets();
   const { height: winH, width: winW } = useWindowDimensions();
   const [expanded, setExpanded] = useState(false);
@@ -96,7 +98,7 @@ export function DetailLayout({
                   </Text>
                   {plot.length > 140 ? (
                     <Focusable onPress={() => setExpanded((v) => !v)} style={styles.more} focusedStyle={{ borderColor: colors.primary }}>
-                      <Text style={[body(14, 700), { color: '#fff' }]}>{expanded ? 'Weniger anzeigen' : 'Mehr anzeigen'}</Text>
+                      <Text style={[body(14, 700), { color: '#fff' }]}>{expanded ? t('common.less') : t('common.more')}</Text>
                       <Icon name={expanded ? 'up' : 'chevronDown'} size={s(15)} color="#fff" />
                     </Focusable>
                   ) : null}

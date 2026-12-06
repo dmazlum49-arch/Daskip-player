@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import Svg, { Defs, LinearGradient as SvgGradient, Stop, Text as SvgText } from 'react-native-svg';
 import type { EpgEntry, HistoryEntry, LiveChannel, Movie, Series } from '../lib/types';
+import { useI18n } from '../i18n';
 import { currentAndNext, favKey, useApp } from '../state/AppContext';
 import { black, body, colors, display, isTV, layout, primary, s, white } from '../theme';
 import { Icon, type IconName } from './Icon';
@@ -584,19 +585,21 @@ export function PosterRow({ title, items, onPress, badge, action, onAction, prog
   );
 }
 
-export function TrendRow({ title = 'Im Trend diese Woche', items, onPress }: { title?: string; items: (Movie | Series)[]; onPress: (i: Movie | Series) => void }) {
+export function TrendRow({ title, items, onPress }: { title?: string; items: (Movie | Series)[]; onPress: (i: Movie | Series) => void }) {
+  const { t } = useI18n();
   if (!items.length) return null;
   return (
-    <RowFrame title={title} badge="TOP 10">
+    <RowFrame title={title ?? t('library.trending')} badge="TOP 10">
       <Row data={items.slice(0, 10)} keyOf={(i) => `${i.kind}:${i.id}`} gap={s(14)} render={(i, idx) => <TrendCard item={i} rank={idx + 1} onPress={() => onPress(i)} />} />
     </RowFrame>
   );
 }
 
 export function ContinueRow({ entries, onPress }: { entries: { item: Movie | Series; entry: HistoryEntry }[]; onPress: (x: { item: Movie | Series; entry: HistoryEntry }) => void }) {
+  const { t } = useI18n();
   if (!entries.length) return null;
   return (
-    <RowFrame title="Weiter ansehen">
+    <RowFrame title={t('home.continue')}>
       <Row data={entries} keyOf={(x) => x.entry.key} render={(x) => <ContinueCard item={x.item} entry={x.entry} onPress={() => onPress(x)} />} />
     </RowFrame>
   );
@@ -619,7 +622,7 @@ export function Hero({
   items,
   onPlay,
   onInfo,
-  playLabel = 'Jetzt ansehen',
+  playLabel,
   hasTVPreferredFocus,
 }: {
   items: HeroItem[];
@@ -628,6 +631,7 @@ export function Hero({
   playLabel?: string;
   hasTVPreferredFocus?: boolean;
 }) {
+  const { t } = useI18n();
   const { height: winH } = useWindowDimensions();
   const height = Math.min(s(640), Math.max(s(420), winH * 0.8));
   const list = items.slice(0, 5);
@@ -674,8 +678,8 @@ export function Hero({
         </Text>
         {item.year ? <Text style={[body(13, 600), { color: white(0.45), letterSpacing: 3.9, marginTop: 16 }]}>{String(item.year)}</Text> : null}
         <View style={styles.heroButtons}>
-          <Button label={playLabel} icon="play" onPress={() => onPlay(index)} hasTVPreferredFocus={hasTVPreferredFocus} />
-          {onInfo ? <Button label="Mehr Infos" icon="info" variant="secondary" onPress={() => onInfo(index)} /> : null}
+          <Button label={playLabel ?? t('hero.watch')} icon="play" onPress={() => onPlay(index)} hasTVPreferredFocus={hasTVPreferredFocus} />
+          {onInfo ? <Button label={t('hero.info')} icon="info" variant="secondary" onPress={() => onInfo(index)} /> : null}
         </View>
       </Animated.View>
       {list.length > 1 ? (
