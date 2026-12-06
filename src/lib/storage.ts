@@ -32,6 +32,14 @@ async function setJson(key: string, value: unknown) {
 }
 
 export const storage = {
+  getRaw: async (key: string) => {
+    try {
+      return await AsyncStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  setRaw: (key: string, value: string | null) => (value ? AsyncStorage.setItem(key, value) : AsyncStorage.removeItem(key)).catch(() => {}),
   getSource: () => getJson<Source | null>(K.source, null),
   setSource: (s: Source | null) => (s ? setJson(K.source, s) : AsyncStorage.removeItem(K.source)),
   getFavorites: () => getJson<string[]>(K.favorites, []),

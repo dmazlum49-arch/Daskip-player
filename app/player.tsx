@@ -94,6 +94,11 @@ export default function PlayerScreen() {
       }
     } else if (st === 'loading') setStatus('loading');
     else if (st === 'error') {
+      // Second source of an episode (altStreamUrl), tried once before showing the error
+      if (payload?.request.altUri && payload.request.altUri !== payload.request.uri) {
+        switchTo({ ...payload, request: { ...payload.request, uri: payload.request.altUri, altUri: undefined } });
+        return;
+      }
       setStatus('error');
       const ext = payload?.request.uri.split('?')[0].split('.').pop()?.toLowerCase();
       const hint =

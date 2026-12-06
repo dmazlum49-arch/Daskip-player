@@ -9,8 +9,8 @@ import { openPlayer } from '../state/player';
 import { isTV, layout, s } from '../theme';
 import { BOTTOM_PAD, pickFeatured } from './HomeTab';
 
-type Sort = 'new' | 'az' | 'rating';
-const SORT_LABEL: Record<Sort, string> = { new: 'Neueste', az: 'A–Z', rating: 'Bewertung' };
+type Sort = 'popular' | 'new' | 'az' | 'rating';
+const SORT_LABEL: Record<Sort, string> = { popular: 'Beliebt', new: 'Neueste', az: 'A–Z', rating: 'Bewertung' };
 
 export function useGrid() {
   const { width } = useWindowDimensions();
@@ -26,7 +26,7 @@ export function VodTab({ kind, initialCategory }: { kind: 'movie' | 'series'; in
   const cat = catalog!;
   const router = useRouter();
   const [category, setCategory] = useState<string | null>(initialCategory ?? null);
-  const [sort, setSort] = useState<Sort>('new');
+  const [sort, setSort] = useState<Sort>('popular');
   const { columns, itemW, gap } = useGrid();
 
   const all = (kind === 'movie' ? cat.movies : cat.series) as (Movie | Series)[];
@@ -34,7 +34,8 @@ export function VodTab({ kind, initialCategory }: { kind: 'movie' | 'series'; in
 
   const items = useMemo(() => {
     let list = category ? ((cat.byCategory.get(`${kind}:${category}`) ?? []) as (Movie | Series)[]) : all;
-    if (sort === 'az') list = [...list].sort((a, b) => a.name.localeCompare(b.name));
+    if (sort === 'popular') list = [...list].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+    else if (sort === 'az') list = [...list].sort((a, b) => a.name.localeCompare(b.name));
     else if (sort === 'rating') list = [...list].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
     return list;
   }, [cat, kind, category, sort, all]);
@@ -48,7 +49,7 @@ export function VodTab({ kind, initialCategory }: { kind: 'movie' | 'series'; in
   }, [items, columns]);
 
   const open = (i: Movie | Series) => router.push(i.kind === 'movie' ? `/movie/${i.id}` : `/series/${i.id}`);
-  const nextSort = () => setSort((v) => (v === 'new' ? 'az' : v === 'az' ? 'rating' : 'new'));
+  const nextSort = () => setSort((v) => (v === 'popular' ? 'new' : v === 'new' ? 'az' : v === 'az' ? 'rating' : 'popular'));
   const catName = category ? categories.find((c) => c.id === category)?.name : undefined;
 
   const header = (

@@ -48,7 +48,7 @@ export default function MovieScreen() {
 
   return (
     <DetailLayout
-      backdrop={info?.backdrop}
+      backdrop={info?.backdrop ?? version.backdrop}
       poster={version.poster}
       badge="FILM"
       title={main.name}

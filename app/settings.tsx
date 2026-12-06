@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Chip, IconButton } from '../src/components/ui';
 import { useApp } from '../src/state/AppContext';
 import { colors, font, isTV, layout, radius, s } from '../src/theme';
+import { DeviceCard } from './login';
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -21,33 +22,40 @@ function Row({ label, value }: { label: string; value?: string }) {
     <View style={styles.row}>
       <Text style={styles.rowLabel}>{label}</Text>
       <Text style={styles.rowValue} numberOfLines={1}>
-        {value ?? '–'}
+        {value || '–'}
       </Text>
     </View>
   );
 }
 
+const fmtDate = (v?: string) => {
+  const t = v ? Date.parse(v) : NaN;
+  return Number.isFinite(t) ? new Date(t).toLocaleDateString('de-DE') : undefined;
+};
+
 export default function Settings() {
-  const { source, account, catalog, settings, updateSettings, refresh, logout, loadingLabel } = useApp();
+  const { playlist, playlists, catalog, settings, updateSettings, refresh, reloadCatalog, selectPlaylist, removePlaylist, loadingLabel } = useApp();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const doRefresh = async () => {
-    setBusy(true);
+  const run = async (key: string, fn: () => Promise<void>, ok?: string) => {
+    setBusy(key);
     setMsg(null);
     try {
-      await refresh();
-      setMsg('Playlist wurde aktualisiert.');
+      await fn();
+      if (ok) setMsg(ok);
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
 
-  const host = source?.type === 'xtream' ? source.server.replace(/^https?:\/\//, '') : source?.url.replace(/^https?:\/\//, '').split('/')[0];
+  const host = playlist?.server_url?.replace(/^https?:\/\//, '');
+  const vodNote = playlist?.status_message?.startsWith('vod:') ? 'Filmliste wird noch geladen oder ist beim Anbieter gesperrt.' : undefined;
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ paddingTop: isTV ? s(30) : insets.top + 8, paddingBottom: 60 }}>
@@ -57,40 +65,46 @@ export default function Settings() {
       </View>
 
       <Section title="Playlist">
-        <Row label="Name" value={source?.name} />
-        <Row label="Typ" value={source?.type === 'xtream' ? 'Xtream Codes' : 'M3U'} />
-        <Row label="Server" value={host} />
-        {source?.type === 'xtream' ? <Row label="Benutzer" value={source.username} /> : null}
-        {account?.expires ? <Row label="Gültig bis" value={new Date(account.expires).toLocaleDateString('de-DE')} /> : null}
-        {account?.maxConnections ? <Row label="Verbindungen" value={`${account.activeConnections ?? 0} von ${account.maxConnections} aktiv`} /> : null}
-        {catalog ? (
-          <Row label="Inhalt" value={`${catalog.live.length} Sender · ${catalog.movies.length} Filme · ${catalog.series.length} Serien`} />
+        {playlists.length > 1 ? (
+          <View style={[styles.chips, { marginBottom: 12 }]}>
+            {playlists.map((p) => (
+              <Chip key={p.id} label={p.name || 'Playlist'} selected={p.id === playlist?.id} onPress={() => selectPlaylist(p.id)} />
+            ))}
+          </View>
         ) : null}
-        {catalog ? <Row label="Zuletzt geladen" value={new Date(catalog.raw.loadedAt).toLocaleString('de-DE')} /> : null}
+        <Row label="Name" value={playlist?.name} />
+        <Row label="Typ" value={playlist?.kind === 'xtream' ? 'Xtream Codes' : playlist ? 'M3U' : undefined} />
+        {host ? <Row label="Server" value={host} /> : null}
+        {playlist?.username ? <Row label="Benutzer" value={playlist.username} /> : null}
+        <Row label="Status" value={playlist?.status === 'connected' ? 'Verbunden' : playlist?.status_message || playlist?.status} />
+        {fmtDate(playlist?.expires_date) ? <Row label="Gültig bis" value={fmtDate(playlist?.expires_date)} /> : null}
+        {playlist?.max_connections ? <Row label="Verbindungen" value={`max. ${playlist.max_connections}`} /> : null}
+        <Row
+          label="Inhalt"
+          value={
+            catalog
+              ? `${catalog.live.length.toLocaleString('de-DE')} Sender · ${catalog.raw.movies.length.toLocaleString('de-DE')} Filme · ${catalog.raw.series.length.toLocaleString('de-DE')} Serien`
+              : loadingLabel ?? undefined
+          }
+        />
+        {fmtDate(playlist?.last_sync) ? <Row label="Zuletzt synchronisiert" value={fmtDate(playlist?.last_sync)} /> : null}
+        {vodNote ? <Text style={styles.help}>{vodNote}</Text> : null}
         <View style={styles.buttons}>
-          <Button label={busy ? loadingLabel ?? 'Lädt …' : 'Playlist aktualisieren'} icon="refresh" onPress={doRefresh} loading={busy} hasTVPreferredFocus />
-          <Button label="Zugangsdaten ändern" variant="secondary" onPress={() => router.push('/login')} />
+          <Button
+            label={busy === 'refresh' ? loadingLabel ?? 'Lädt …' : 'Beim Anbieter aktualisieren'}
+            icon="refresh"
+            onPress={() => run('refresh', refresh, 'Playlist wurde aktualisiert.')}
+            loading={busy === 'refresh'}
+            hasTVPreferredFocus
+          />
+          <Button label="Katalog neu laden" variant="secondary" onPress={() => run('reload', reloadCatalog, 'Katalog wurde neu geladen.')} loading={busy === 'reload'} />
+          <Button label="Playlist hinzufügen" variant="secondary" onPress={() => router.push('/login')} />
         </View>
         {msg ? <Text style={styles.msg}>{msg}</Text> : null}
       </Section>
 
-      <Section title="Live-TV Format">
-        <Text style={styles.help}>
-          „Automatisch“ nutzt HLS auf iPhone/Apple TV und TS auf Android. Wenn Sender ruckeln oder nicht starten, probier die andere Variante.
-        </Text>
-        <View style={styles.chips}>
-          {(['auto', 'm3u8', 'ts'] as const).map((f) => (
-            <Chip key={f} label={f === 'auto' ? 'Automatisch' : f === 'm3u8' ? 'HLS (m3u8)' : 'MPEG-TS'} selected={settings.liveFormat === f} onPress={() => updateSettings({ liveFormat: f })} />
-          ))}
-        </View>
-      </Section>
-
-      <Section title="Automatisch aktualisieren">
-        <View style={styles.chips}>
-          {[6, 24, 72].map((h) => (
-            <Chip key={h} label={h === 6 ? 'Alle 6 Std.' : h === 24 ? 'Täglich' : 'Alle 3 Tage'} selected={settings.autoRefreshHours === h} onPress={() => updateSettings({ autoRefreshHours: h })} />
-          ))}
-        </View>
+      <Section title="Dieses Gerät">
+        <DeviceCard compact />
       </Section>
 
       <Section title="Jugendschutz">
@@ -100,16 +114,29 @@ export default function Settings() {
         </View>
       </Section>
 
-      <Section title="Konto">
-        <Button
-          label="Abmelden"
-          variant="secondary"
-          onPress={async () => {
-            await logout();
-            router.replace('/login');
-          }}
-        />
-      </Section>
+      {playlist ? (
+        <Section title="Playlist entfernen">
+          <Text style={styles.help}>Entfernt die Playlist von diesem Gerät. Auf deinen anderen Geräten bleibt sie erhalten.</Text>
+          {confirmDelete ? (
+            <View style={styles.buttons}>
+              <Button
+                label="Ja, entfernen"
+                onPress={() =>
+                  run('delete', async () => {
+                    await removePlaylist(playlist.id);
+                    setConfirmDelete(false);
+                    if (playlists.length <= 1) router.replace('/login');
+                  })
+                }
+                loading={busy === 'delete'}
+              />
+              <Button label="Abbrechen" variant="secondary" onPress={() => setConfirmDelete(false)} />
+            </View>
+          ) : (
+            <Button label="Playlist entfernen" variant="secondary" onPress={() => setConfirmDelete(true)} style={{ alignSelf: 'flex-start' }} />
+          )}
+        </Section>
+      ) : null}
 
       <Text style={styles.version}>DASKIP {Constants.expoConfig?.version ?? ''}</Text>
     </ScrollView>

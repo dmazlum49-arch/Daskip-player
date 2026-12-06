@@ -11,7 +11,7 @@ import { isTV } from '../theme';
 export const BOTTOM_PAD = isTV ? 60 : 130;
 
 export function pickFeatured<T extends Movie | Series>(list: T[]): T | undefined {
-  const candidates = list.slice(0, 40).filter((x) => x.poster || ('backdrop' in x && x.backdrop));
+  const candidates = list.slice(0, 40).filter((x) => x.backdrop || x.poster);
   if (!candidates.length) return list[0];
   // stable per hour so it doesn't jump on every render
   const seed = Math.floor(Date.now() / 3600_000);
@@ -23,7 +23,9 @@ export function HomeTab({ onNavigate }: { onNavigate: (t: TabKey) => void }) {
   const router = useRouter();
   const cat = catalog!;
 
-  const featured = useMemo(() => pickFeatured<Movie | Series>([...cat.series.slice(0, 20), ...cat.movies.slice(0, 20)]), [cat]);
+  const popularMovies = useMemo(() => [...cat.movies.slice(0, 3000)].sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, 20), [cat]);
+  const popularSeries = useMemo(() => [...cat.series.slice(0, 3000)].sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, 20), [cat]);
+  const featured = useMemo(() => pickFeatured<Movie | Series>([...popularSeries.slice(0, 10), ...popularMovies.slice(0, 10)]), [popularMovies, popularSeries]);
 
   const continueItems = useMemo(() => {
     const out: { item: Movie | Series; progress: number }[] = [];
@@ -96,6 +98,8 @@ export function HomeTab({ onNavigate }: { onNavigate: (t: TabKey) => void }) {
         action="Alle anzeigen"
         onAction={() => onNavigate('live')}
       />
+      <PosterRow title="Beliebte Filme" badge="TOP" items={popularMovies} onPress={openItem} action="Alle anzeigen" onAction={() => onNavigate('movies')} />
+      <PosterRow title="Beliebte Serien" items={popularSeries} onPress={openItem} action="Alle anzeigen" onAction={() => onNavigate('series')} />
       <PosterRow title="Neue Filme" badge="NEU" items={cat.movies.slice(0, 20)} onPress={openItem} action="Alle anzeigen" onAction={() => onNavigate('movies')} />
       <PosterRow title="Neue Serien" items={cat.series.slice(0, 20)} onPress={openItem} action="Alle anzeigen" onAction={() => onNavigate('series')} />
       {topMovieCats.map((c) => (

@@ -1,36 +1,36 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform } from 'react-native';
+import { apiMessage } from '../b44/api';
+import { loadPlaylistCatalog, pruneCatalogFiles } from '../b44/catalogLoader';
+import * as details from '../b44/details';
+import { getDevice, type Device } from '../b44/device';
+import { connectM3u, connectXtream, deletePlaylist, listPlaylists, refreshPlaylist, type Playlist } from '../b44/playlists';
 import { prepareCatalog, type PreparedCatalog } from '../lib/catalog';
-import { createLimiter, fetchText, friendlyError } from '../lib/http';
-import { buildCatalogFromM3U } from '../lib/m3u';
-import { clearCachedCatalog, DEFAULT_SETTINGS, readCachedCatalog, storage, writeCachedCatalog, type Settings } from '../lib/storage';
-import type { AccountInfo, Catalog, EpgEntry, Episode, HistoryEntry, LiveChannel, Movie, MovieInfo, Series, SeriesInfo, Source } from '../lib/types';
-import { currentAndNext, parseXmltv } from '../lib/xmltv';
-import * as xtream from '../lib/xtream';
+import { createLimiter } from '../lib/http';
+import { storage, DEFAULT_SETTINGS, type Settings } from '../lib/storage';
+import type { Catalog, EpgEntry, Episode, HistoryEntry, LiveChannel, Movie, MovieInfo, Series, SeriesInfo } from '../lib/types';
+import { currentAndNext } from '../lib/xmltv';
 
 const ADULT = /\b(adult|xxx|18\+|\+18|porn|erotic|erotik|for adults)\b/i;
 
 function filterAdult(c: Catalog): Catalog {
-  const bad = {
-    live: new Set(c.categories.live.filter((x) => ADULT.test(x.rawName)).map((x) => x.id)),
-    movie: new Set(c.categories.movie.filter((x) => ADULT.test(x.rawName)).map((x) => x.id)),
-    series: new Set(c.categories.series.filter((x) => ADULT.test(x.rawName)).map((x) => x.id)),
-  };
+  const bad = (kind: 'live' | 'movie' | 'series') => new Set(c.categories[kind].filter((x) => ADULT.test(x.rawName)).map((x) => x.id));
+  const b = { live: bad('live'), movie: bad('movie'), series: bad('series') };
   return {
     ...c,
     categories: {
-      live: c.categories.live.filter((x) => !bad.live.has(x.id)),
-      movie: c.categories.movie.filter((x) => !bad.movie.has(x.id)),
-      series: c.categories.series.filter((x) => !bad.series.has(x.id)),
+      live: c.categories.live.filter((x) => !b.live.has(x.id)),
+      movie: c.categories.movie.filter((x) => !b.movie.has(x.id)),
+      series: c.categories.series.filter((x) => !b.series.has(x.id)),
     },
-    live: c.live.filter((x) => !bad.live.has(x.categoryId)),
-    movies: c.movies.filter((x) => !bad.movie.has(x.categoryId)),
-    series: c.series.filter((x) => !bad.series.has(x.categoryId)),
+    live: c.live.filter((x) => !b.live.has(x.categoryId)),
+    movies: c.movies.filter((x) => !b.movie.has(x.categoryId)),
+    series: c.series.filter((x) => !b.series.has(x.categoryId)),
   };
 }
 
 export type StreamRequest = {
   uri: string;
+  altUri?: string;
   isLive: boolean;
   title: string;
   subtitle?: string;
@@ -38,19 +38,30 @@ export type StreamRequest = {
   historyKey?: string;
 };
 
+export type ConnectInput =
+  | { kind: 'xtream'; name?: string; server: string; username: string; password: string }
+  | { kind: 'm3u'; name?: string; url: string };
+
 type Ctx = {
   booting: boolean;
-  source: Source | null;
+  device: Device | null;
+  playlists: Playlist[];
+  playlist: Playlist | null;
+  /** kept for older screens: truthy when a playlist is active */
+  source: Playlist | null;
   catalog: PreparedCatalog | null;
   loadingLabel: string | null;
   error: string | null;
-  account: AccountInfo | null;
   settings: Settings;
   favorites: Set<string>;
   history: HistoryEntry[];
-  login: (src: Source) => Promise<void>;
+  connect: (input: ConnectInput) => Promise<void>;
+  selectPlaylist: (id: string) => Promise<void>;
+  removePlaylist: (id: string) => Promise<void>;
+  checkForPlaylists: () => Promise<boolean>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
+  reloadCatalog: () => Promise<void>;
   toggleFavorite: (key: string) => void;
   updateSettings: (s: Partial<Settings>) => void;
   saveProgress: (e: Omit<HistoryEntry, 'updatedAt'>) => void;
@@ -74,134 +85,169 @@ export function useApp() {
 export const favKey = (item: { kind: string; id: string }) => `${item.kind}:${item.id}`;
 
 const epgLimiter = createLimiter(4);
+const ACTIVE_KEY = 'daskip.activePlaylist.v1';
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [booting, setBooting] = useState(true);
-  const [source, setSource] = useState<Source | null>(null);
+  const [device, setDeviceState] = useState<Device | null>(null);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [rawCatalog, setRawCatalog] = useState<Catalog | null>(null);
   const [loadingLabel, setLoadingLabel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [account, setAccount] = useState<AccountInfo | null>(null);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [favorites, setFavorites] = useState<Set<string>>(new Set());
   const [history, setHistory] = useState<HistoryEntry[]>([]);
-  const xmltvRef = useRef<{ data: Map<string, EpgEntry[]>; at: number } | null>(null);
   const epgCache = useRef(new Map<string, { at: number; list: EpgEntry[] }>());
   const infoCache = useRef(new Map<string, any>());
+  const loadToken = useRef(0);
+
+  const playlist = useMemo(() => playlists.find((p) => p.id === activeId) ?? null, [playlists, activeId]);
 
   const catalog = useMemo(() => {
     if (!rawCatalog) return null;
     return prepareCatalog(settings.hideAdult ? filterAdult(rawCatalog) : rawCatalog);
   }, [rawCatalog, settings.hideAdult]);
 
-  // Loads the catalog. For M3U playlists the EPG address from the playlist header is adopted.
-  const fetchCatalog = useCallback(async (src: Source): Promise<{ catalog: Catalog; source: Source }> => {
-    if (src.type === 'xtream') {
-      xtream.authenticate(src).then(setAccount).catch(() => {});
-      return { catalog: await xtream.loadCatalog(src, setLoadingLabel), source: src };
+  const loadCatalogFor = useCallback(async (p: Playlist) => {
+    const token = ++loadToken.current;
+    setError(null);
+    setLoadingLabel('Katalog wird geladen …');
+    try {
+      const c = await loadPlaylistCatalog(p, (label) => token === loadToken.current && setLoadingLabel(label));
+      if (token !== loadToken.current) return;
+      setRawCatalog(c);
+      epgCache.current.clear();
+      infoCache.current.clear();
+    } catch (e) {
+      if (token === loadToken.current) setError(apiMessage(e));
+    } finally {
+      if (token === loadToken.current) setLoadingLabel(null);
     }
-    setLoadingLabel('Playlist wird geladen …');
-    const text = await fetchText(src.url, { timeoutMs: 120000 });
-    if (!text.includes('#EXTINF')) throw new Error('Das ist keine gültige M3U-Playlist.');
-    setLoadingLabel('Wird aufbereitet …');
-    const { catalog: c, epgUrl } = buildCatalogFromM3U(text);
-    return { catalog: c, source: !src.epgUrl && epgUrl ? { ...src, epgUrl } : src };
   }, []);
 
-  const applySource = useCallback((next: Source) => {
-    setSource(next);
-    storage.setSource(next);
+  const applyPlaylists = useCallback(async (list: Playlist[], preferId?: string | null) => {
+    setPlaylists(list);
+    const chosen = list.find((p) => p.id === preferId) ?? list[0] ?? null;
+    setActiveId(chosen?.id ?? null);
+    storage.setRaw(ACTIVE_KEY, chosen?.id ?? null);
+    return chosen;
   }, []);
 
-  // Boot: restore everything, show cached catalog immediately, refresh in background if stale.
+  // Boot: device identity, local data, playlists from the server, then the catalog.
   useEffect(() => {
     (async () => {
-      const [src, favs, hist, st, cached] = await Promise.all([
-        storage.getSource(),
+      const [dev, favs, hist, st, savedActive] = await Promise.all([
+        getDevice(),
         storage.getFavorites(),
         storage.getHistory(),
         storage.getSettings(),
-        readCachedCatalog(),
+        storage.getRaw(ACTIVE_KEY),
       ]);
+      setDeviceState(dev);
       setFavorites(new Set(favs));
       setHistory(hist);
       setSettings(st);
-      setSource(src);
-      if (src && cached) setRawCatalog(cached);
-      setBooting(false);
-      if (!src) return;
-      if (src.type === 'xtream') xtream.authenticate(src).then(setAccount).catch(() => {});
-      const stale = !cached || Date.now() - cached.loadedAt > st.autoRefreshHours * 3600_000;
-      if (stale) {
-        try {
-          const fresh = await fetchCatalog(src);
-          if (fresh.source !== src) applySource(fresh.source);
-          setRawCatalog(fresh.catalog);
-          writeCachedCatalog(fresh.catalog);
-          setError(null);
-        } catch (e) {
-          if (!cached) setError(friendlyError(e));
-        } finally {
-          setLoadingLabel(null);
-        }
-      }
-    })();
-  }, [fetchCatalog, applySource]);
-
-  const login = useCallback(
-    async (src: Source) => {
-      setError(null);
-      setLoadingLabel('Verbindung wird geprüft …');
+      let list: Playlist[] = [];
       try {
-        if (src.type === 'xtream') {
-          const acc = await xtream.authenticate(src);
-          setAccount(acc);
-        }
-        const { catalog: c, source: finalSource } = await fetchCatalog(src);
-        if (!c.live.length && !c.movies.length && !c.series.length) throw new Error('Die Playlist ist leer.');
-        applySource(finalSource);
-        setRawCatalog(c);
-        writeCachedCatalog(c);
-        xmltvRef.current = null;
-        epgCache.current.clear();
-        infoCache.current.clear();
+        list = await listPlaylists(dev);
       } catch (e) {
-        throw new Error(friendlyError(e));
-      } finally {
+        setError(apiMessage(e));
+      }
+      const chosen = await applyPlaylists(list, savedActive);
+      setBooting(false);
+      if (chosen) loadCatalogFor(chosen);
+    })();
+  }, [applyPlaylists, loadCatalogFor]);
+
+  const checkForPlaylists = useCallback(async () => {
+    try {
+      const list = await listPlaylists();
+      if (!list.length) return false;
+      const chosen = await applyPlaylists(list, activeId);
+      if (chosen && (!rawCatalog || chosen.id !== activeId)) loadCatalogFor(chosen);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [applyPlaylists, activeId, rawCatalog, loadCatalogFor]);
+
+  const connect = useCallback(
+    async (input: ConnectInput) => {
+      setError(null);
+      setLoadingLabel(input.kind === 'xtream' ? 'Zugang wird geprüft …' : 'Playlist wird importiert …');
+      try {
+        const result =
+          input.kind === 'xtream'
+            ? await connectXtream({ server: input.server.trim(), username: input.username.trim(), password: input.password, name: input.name })
+            : await connectM3u({ url: input.url.trim(), name: input.name });
+        if (!result?.playlist) throw new Error('Die Playlist konnte nicht verbunden werden.');
+        const list = await listPlaylists().catch(() => [result.playlist]);
+        const chosen = await applyPlaylists(list.length ? list : [result.playlist], result.playlist.id);
+        setRawCatalog(null);
+        if (chosen) loadCatalogFor(chosen);
+      } catch (e) {
         setLoadingLabel(null);
+        throw new Error(apiMessage(e));
       }
     },
-    [fetchCatalog, applySource]
+    [applyPlaylists, loadCatalogFor]
   );
 
-  const refresh = useCallback(async () => {
-    if (!source) return;
-    setError(null);
-    try {
-      const { catalog: c, source: next } = await fetchCatalog(source);
-      if (next !== source) applySource(next);
-      setRawCatalog(c);
-      writeCachedCatalog(c);
-      epgCache.current.clear();
-      xmltvRef.current = null;
-    } catch (e) {
-      setError(friendlyError(e));
-      throw new Error(friendlyError(e));
-    } finally {
-      setLoadingLabel(null);
-    }
-  }, [source, fetchCatalog, applySource]);
+  const selectPlaylist = useCallback(
+    async (id: string) => {
+      const p = playlists.find((x) => x.id === id);
+      if (!p) return;
+      setActiveId(id);
+      storage.setRaw(ACTIVE_KEY, id);
+      setRawCatalog(null);
+      await loadCatalogFor(p);
+    },
+    [playlists, loadCatalogFor]
+  );
+
+  const removePlaylist = useCallback(
+    async (id: string) => {
+      await deletePlaylist(id);
+      const list = await listPlaylists().catch(() => playlists.filter((p) => p.id !== id));
+      const chosen = await applyPlaylists(list, activeId === id ? null : activeId);
+      if (!chosen) {
+        setRawCatalog(null);
+        pruneCatalogFiles([]);
+      } else if (chosen.id !== activeId) {
+        setRawCatalog(null);
+        loadCatalogFor(chosen);
+      }
+    },
+    [playlists, activeId, applyPlaylists, loadCatalogFor]
+  );
 
   const logout = useCallback(async () => {
-    await storage.setSource(null);
-    clearCachedCatalog();
-    setSource(null);
-    setRawCatalog(null);
-    setAccount(null);
-    xmltvRef.current = null;
-    epgCache.current.clear();
-    infoCache.current.clear();
-  }, []);
+    if (playlist) await removePlaylist(playlist.id);
+  }, [playlist, removePlaylist]);
+
+  /** Asks the provider for a fresh catalog (server import), then reloads it. */
+  const refresh = useCallback(async () => {
+    if (!playlist) return;
+    setError(null);
+    setLoadingLabel('Playlist wird beim Anbieter aktualisiert …');
+    try {
+      await refreshPlaylist(playlist.id);
+      const list = await listPlaylists();
+      const chosen = await applyPlaylists(list, playlist.id);
+      if (chosen) await loadCatalogFor(chosen);
+    } catch (e) {
+      setLoadingLabel(null);
+      setError(apiMessage(e));
+      throw new Error(apiMessage(e));
+    }
+  }, [playlist, applyPlaylists, loadCatalogFor]);
+
+  const reloadCatalog = useCallback(async () => {
+    const list = await listPlaylists().catch(() => playlists);
+    const chosen = await applyPlaylists(list, activeId);
+    if (chosen) await loadCatalogFor(chosen);
+  }, [playlists, activeId, applyPlaylists, loadCatalogFor]);
 
   const toggleFavorite = useCallback((key: string) => {
     setFavorites((prev) => {
@@ -223,7 +269,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const saveProgress = useCallback((e: Omit<HistoryEntry, 'updatedAt'>) => {
     setHistory((prev) => {
-      const finished = e.duration > 0 && e.position / e.duration > 0.95;
+      const finished = e.duration > 0 && e.position / e.duration >= 0.95;
       const rest = prev.filter((h) => h.key !== e.key);
       const next = finished && e.kind !== 'live' ? rest : [{ ...e, updatedAt: Date.now() }, ...rest].slice(0, 60);
       storage.setHistory(next);
@@ -241,36 +287,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const getMovieInfo = useCallback(
     async (m: Movie): Promise<MovieInfo> => {
-      if (!source || source.type !== 'xtream') return {};
+      if (!playlist) return {};
       const key = `movie:${m.id}`;
       if (infoCache.current.has(key)) return infoCache.current.get(key);
-      const info = await xtream.getMovieInfo(source, m.id).catch((e) => {
-        throw new Error(friendlyError(e));
-      });
+      const info = await details.movieInfo(playlist, m.id);
       infoCache.current.set(key, info);
       return info;
     },
-    [source]
+    [playlist]
   );
 
   const getSeriesInfo = useCallback(
     async (s: Series): Promise<SeriesInfo> => {
-      if (s.episodes) {
-        return {
-          plot: s.plot,
-          seasons: [...new Set(s.episodes.map((e) => e.season))].sort((a, b) => a - b),
-          episodes: s.episodes,
-        };
+      if (s.episodes?.length) {
+        return { plot: s.plot, seasons: [...new Set(s.episodes.map((e) => e.season))].sort((a, b) => a - b), episodes: s.episodes };
       }
-      if (!source || source.type !== 'xtream') return { seasons: [], episodes: [] };
+      if (!playlist) return { seasons: [], episodes: [] };
       const key = `series:${s.id}`;
       if (infoCache.current.has(key)) return infoCache.current.get(key);
-      // If this title has duplicates on other categories, try them when the main one fails.
       const candidates = [s, ...(s.alternates ?? [])];
       let lastErr: unknown;
       for (const c of candidates) {
         try {
-          const info = await xtream.getSeriesInfo(source, c.id);
+          const info = await details.seriesInfo(playlist, c.id);
           if (info.episodes.length || c === candidates[candidates.length - 1]) {
             infoCache.current.set(key, info);
             return info;
@@ -279,86 +318,72 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           lastErr = e;
         }
       }
-      throw new Error(friendlyError(lastErr));
+      throw new Error(apiMessage(lastErr));
     },
-    [source]
+    [playlist]
   );
 
   const getEpg = useCallback(
     async (ch: LiveChannel): Promise<EpgEntry[]> => {
-      if (!source) return [];
+      if (!playlist) return [];
       const cached = epgCache.current.get(ch.id);
-      if (cached && Date.now() - cached.at < 10 * 60_000) return cached.list;
-      let list: EpgEntry[] = [];
-      if (source.type === 'xtream') {
-        list = await epgLimiter(() => xtream.getShortEpg(source, ch.id)).catch(() => []);
-      } else if (source.epgUrl && ch.epgId) {
-        if (!xmltvRef.current || Date.now() - xmltvRef.current.at > 6 * 3600_000) {
-          const text = await fetchText(source.epgUrl, { timeoutMs: 120000, retries: 1 }).catch(() => '');
-          xmltvRef.current = { data: parseXmltv(text), at: Date.now() };
-        }
-        list = xmltvRef.current.data.get(ch.epgId) ?? [];
-      }
+      if (cached && Date.now() - cached.at < 5 * 60_000) return cached.list;
+      const list = await epgLimiter(() => details.epg(playlist, ch.id)).catch(() => []);
       epgCache.current.set(ch.id, { at: Date.now(), list });
       return list;
     },
-    [source]
+    [playlist]
   );
 
-  const liveFormat = useMemo<xtream.LiveFormat>(() => {
-    if (settings.liveFormat !== 'auto') return settings.liveFormat;
-    // AVPlayer (iOS / tvOS) can only play HLS for live streams.
-    return Platform.OS === 'ios' ? 'm3u8' : 'ts';
-  }, [settings.liveFormat]);
-
   const liveStream = useCallback(
-    (ch: LiveChannel): StreamRequest => ({
-      uri: ch.url ?? (source?.type === 'xtream' ? xtream.liveUrl(source, ch.id, liveFormat) : ''),
-      isLive: true,
-      title: ch.name,
-      image: ch.logo,
-      historyKey: `live:${ch.id}`,
-    }),
-    [source, liveFormat]
+    (ch: LiveChannel): StreamRequest => ({ uri: ch.url ?? '', isLive: true, title: ch.name, image: ch.logo, historyKey: `live:${ch.id}` }),
+    []
   );
 
   const movieStream = useCallback(
     (m: Movie): StreamRequest => ({
-      uri: m.url ?? (source?.type === 'xtream' ? xtream.movieUrl(source, m.id, m.ext) : ''),
+      uri: m.url ?? '',
       isLive: false,
       title: m.name,
       subtitle: m.year ? String(m.year) : undefined,
       image: m.poster,
       historyKey: `movie:${m.id}`,
     }),
-    [source]
+    []
   );
 
   const episodeStream = useCallback(
     (s: Series, ep: Episode): StreamRequest => ({
-      uri: ep.url ?? (source?.type === 'xtream' ? xtream.episodeUrl(source, ep.id, ep.ext) : ''),
+      uri: ep.url ?? '',
+      altUri: ep.altUrl,
       isLive: false,
       title: s.name,
       subtitle: `S${ep.season} · F${ep.episode} – ${ep.title}`,
       image: ep.image ?? s.poster,
       historyKey: `episode:${ep.id}`,
     }),
-    [source]
+    []
   );
 
   const value: Ctx = {
     booting,
-    source,
+    device,
+    playlists,
+    playlist,
+    source: playlist,
     catalog,
     loadingLabel,
     error,
-    account,
     settings,
     favorites,
     history,
-    login,
+    connect,
+    selectPlaylist,
+    removePlaylist,
+    checkForPlaylists,
     logout,
     refresh,
+    reloadCatalog,
     toggleFavorite,
     updateSettings,
     saveProgress,

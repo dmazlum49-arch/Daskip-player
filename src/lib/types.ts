@@ -52,7 +52,9 @@ export type Movie = {
   ext?: string;
   added?: number;
   tmdb?: string;
-  url?: string; // only for M3U sources
+  backdrop?: string;
+  score?: number; // spotlight score (popularity / quality of the entry)
+  url?: string; // stream URL
   alternates?: Movie[]; // other versions of the same title (duplicates)
 };
 
@@ -66,6 +68,8 @@ export type Episode = {
   image?: string;
   duration?: string;
   url?: string;
+  altUrl?: string;
+  container?: string;
 };
 
 export type Series = {
@@ -81,7 +85,8 @@ export type Series = {
   categoryId: string;
   added?: number;
   tmdb?: string;
-  // only for M3U sources (episodes are grouped locally)
+  score?: number;
+  // only for M3U sources (episodes are in the catalog)
   episodes?: Episode[];
   alternates?: Series[];
 };
@@ -96,8 +101,15 @@ export type Catalog = {
   series: Series[];
 };
 
+export type CastMember = { name: string; role?: string };
+
 export type MovieInfo = {
   plot?: string;
+  castList?: CastMember[];
+  crew?: { role: string; names: string[] }[];
+  age?: string;
+  originalTitle?: string;
+  country?: string;
   genre?: string;
   cast?: string;
   director?: string;
