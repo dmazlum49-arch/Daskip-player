@@ -1,98 +1,191 @@
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, Text, View } from 'react-native';
+import { episodeNames, findTrailer, providerEpisodeName, trailerSource, translateTexts, type TrailerSource } from '../../src/b44/extras';
 import { DetailLayout } from '../../src/components/Detail';
+import { CastRow, GenrePills, SimilarRow } from '../../src/components/DetailSections';
 import { Icon } from '../../src/components/Icon';
-import { Button, Chip, Empty, ErrorBox, Focusable, PosterRow } from '../../src/components/ui';
-import { similar } from '../../src/lib/catalog';
-import type { Episode, Series, SeriesInfo } from '../../src/lib/types';
+import { Trailer, trailersSupported, type TrailerHandle } from '../../src/components/Trailer';
+import { Button, cleanGenre, Empty, ErrorBox, Focusable, IconButton, ProgressBar } from '../../src/components/ui';
+import type { Episode, HistoryEntry, Series, SeriesInfo } from '../../src/lib/types';
 import { favKey, useApp } from '../../src/state/AppContext';
 import { openPlayer, type PlayerPayload } from '../../src/state/player';
-import { colors, font, isTV, layout, radius, s } from '../../src/theme';
+import { black, body, colors, display, isTV, primary, s, white } from '../../src/theme';
+
+type Resume = { episode: Episode; mode: 'start' | 'resume' | 'next' | 'again' } | null;
+
+/** Which episode the main button starts (web: seriesResume.js) */
+function seriesResume(episodes: Episode[], history: HistoryEntry[]): Resume {
+  if (!episodes.length) return null;
+  const ids = new Set(episodes.map((e) => e.id));
+  const last = history.find((h) => h.kind === 'episode' && ids.has(h.itemId));
+  if (!last) return { episode: episodes[0], mode: 'start' };
+  const index = episodes.findIndex((e) => e.id === last.itemId);
+  const finished = last.duration > 0 && last.position / last.duration >= 0.95;
+  if (!finished) return { episode: episodes[index], mode: 'resume' };
+  if (episodes[index + 1]) return { episode: episodes[index + 1], mode: 'next' };
+  return { episode: episodes[index], mode: 'again' };
+}
+
+function resumeLabel(r: Resume) {
+  if (!r) return 'Abspielen';
+  const tag = `S${r.episode.season} E${r.episode.episode}`;
+  if (r.mode === 'resume') return `Weiter ansehen · ${tag}`;
+  if (r.mode === 'next') return `Nächste Folge · ${tag}`;
+  if (r.mode === 'again') return `Erneut ansehen · ${tag}`;
+  return `${tag} · Abspielen`;
+}
 
 export default function SeriesScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { catalog, getSeriesInfo, episodeStream, favorites, toggleFavorite, history } = useApp();
   const router = useRouter();
   const base = catalog?.seriesById.get(String(id));
-  const main = useMemo(
-    () => catalog?.series.find((x) => x.id === base?.id || x.alternates?.some((a) => a.id === base?.id)) ?? base,
-    [catalog, base]
-  );
+  const main = useMemo(() => catalog?.series.find((x) => x.id === base?.id || x.alternates?.some((a) => a.id === base?.id)) ?? base, [catalog, base]);
   const [info, setInfo] = useState<SeriesInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [season, setSeason] = useState<number | null>(null);
+  const [plot, setPlot] = useState<string | undefined>();
+  const [epPlots, setEpPlots] = useState<Record<string, string>>({});
+  const [aiNames, setAiNames] = useState<Record<string, string>>({});
+  const [trailer, setTrailer] = useState<TrailerSource | null>(null);
+  const [muted, setMuted] = useState(true);
+  const trailerRef = useRef<TrailerHandle>(null);
 
   const load = useCallback(() => {
     if (!main) return;
     setLoading(true);
     setError(null);
     getSeriesInfo(main)
-      .then((i) => {
-        setInfo(i);
-        setSeason((cur) => cur ?? i.seasons[0] ?? null);
-      })
+      .then(setInfo)
       .catch((e) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setLoading(false));
   }, [main, getSeriesInfo]);
 
   useEffect(load, [load]);
 
-  const lastWatched = useMemo(() => history.find((h) => h.kind === 'episode' && h.seriesId === main?.id), [history, main]);
-  const episodes = useMemo(() => (info?.episodes ?? []).filter((e) => season === null || e.season === season), [info, season]);
+  const episodes = info?.episodes ?? [];
+  const resume = useMemo(() => seriesResume(episodes, history), [episodes, history]);
+
+  // Start on the season of the episode the main button would play
+  useEffect(() => {
+    if (season === null && info?.seasons.length) setSeason(resume?.episode.season ?? info.seasons[0]);
+  }, [info, resume, season]);
+
+  const seasonEpisodes = useMemo(() => episodes.filter((e) => season === null || e.season === season), [episodes, season]);
+
+  // Series plot in the app language
+  useEffect(() => {
+    const p = info?.plot ?? main?.plot;
+    setPlot(p);
+    if (!p) return;
+    let alive = true;
+    translateTexts('de', [p]).then(([t]) => alive && setPlot(t));
+    return () => {
+      alive = false;
+    };
+  }, [info?.plot, main?.plot]);
+
+  // Episode descriptions (translated) and missing episode names (AI) for the visible season
+  useEffect(() => {
+    if (!main || !seasonEpisodes.length) return;
+    let alive = true;
+    const withPlot = seasonEpisodes.filter((e) => e.plot);
+    if (withPlot.length)
+      translateTexts('de', withPlot.map((e) => e.plot!)).then((list) => {
+        if (!alive) return;
+        const m: Record<string, string> = {};
+        withPlot.forEach((e, i) => (m[e.id] = list[i]));
+        setEpPlots((prev) => ({ ...prev, ...m }));
+      });
+    const unnamed = seasonEpisodes.filter((e) => !providerEpisodeName(e.title, main.name));
+    if (unnamed.length && season !== null)
+      episodeNames({ title: main.name, year: main.year, season, numbers: unnamed.map((e) => e.episode), lang: 'de' }).then((names) => {
+        if (!alive) return;
+        const m: Record<string, string> = {};
+        for (const e of unnamed) if (names[e.episode]) m[e.id] = names[e.episode];
+        setAiNames((prev) => ({ ...prev, ...m }));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [main, seasonEpisodes, season]);
+
+  useEffect(() => {
+    if (!main || !trailersSupported) return;
+    let alive = true;
+    findTrailer({ title: main.name, year: main.year, kind: 'series' }).then((t) => alive && setTrailer(t));
+    return () => {
+      alive = false;
+    };
+  }, [main]);
 
   if (!catalog || !main) return <Empty title="Serie nicht gefunden" />;
 
   const fav = favorites.has(favKey(main));
+  const epTitle = (e: Episode) => providerEpisodeName(e.title, main.name) || aiNames[e.id] || `Folge ${e.episode}`;
 
   const payloadFor = (series: Series, ep: Episode, startAt?: number): PlayerPayload => {
-    const all = info?.episodes ?? [];
-    const idx = all.findIndex((e) => e.id === ep.id);
+    const idx = episodes.findIndex((e) => e.id === ep.id);
     return {
-      request: episodeStream(series, ep),
+      request: { ...episodeStream(series, ep), subtitle: `S${ep.season} · F${ep.episode} – ${epTitle(ep)}` },
       startAt,
-      history: { kind: 'episode', itemId: ep.id, seriesId: main.id, title: `${series.name} · S${ep.season} F${ep.episode}`, image: series.poster },
-      next: () => (idx >= 0 && idx + 1 < all.length ? payloadFor(series, all[idx + 1]) : null),
+      history: { kind: 'episode', itemId: ep.id, seriesId: main.id, title: `${series.name} · S${ep.season} F${ep.episode}`, image: ep.image ?? series.poster },
+      next: () => (idx >= 0 && idx + 1 < episodes.length ? payloadFor(series, episodes[idx + 1]) : null),
     };
   };
 
-  const playEpisode = (ep: Episode) => {
+  const playEpisode = (ep: Episode, fromStart = false) => {
     const h = history.find((x) => x.key === `episode:${ep.id}`);
-    openPlayer(router, payloadFor(main, ep, h?.position));
+    const done = h && h.duration > 0 && h.position / h.duration >= 0.95;
+    openPlayer(router, payloadFor(main, ep, fromStart || done ? undefined : h?.position));
   };
 
-  const resumeEp = lastWatched ? info?.episodes.find((e) => e.id === lastWatched.itemId) : undefined;
-  const firstEp = info?.episodes[0];
+  const rating = info?.rating ?? main.rating;
+  const genres = (info?.genre ? info.genre.split(/\s*,\s*/) : [cleanGenre(main.categoryId)]).filter(Boolean).slice(0, 4);
+  const toggleSound = () => {
+    const next = !muted;
+    setMuted(next);
+    trailerRef.current?.setMuted(next);
+  };
 
   return (
     <DetailLayout
       backdrop={info?.backdrop ?? main.backdrop}
       poster={main.poster}
-      badge="SERIE"
+      badge="SERIEN"
       title={main.name}
-      meta={[(info?.year ?? main.year)?.toString(), (info?.rating ?? main.rating) ? `★ ${(info?.rating ?? main.rating)!.toFixed(1)}` : null, info?.seasons.length ? `${info.seasons.length} Staffel${info.seasons.length > 1 ? 'n' : ''}` : null, info?.genre]}
-      plot={info?.plot ?? main.plot}
+      meta={[
+        (info?.year ?? main.year)?.toString(),
+        info?.seasons.length ? `${info.seasons.length} Staffel${info.seasons.length > 1 ? 'n' : ''}` : null,
+        rating ? `★ ${rating.toFixed(1).replace('.', ',')}` : null,
+        ...genres.slice(0, 2),
+      ]}
+      plot={plot}
+      heroOverlay={trailer ? <Trailer ref={trailerRef} source={trailer} onError={() => setTrailer(null)} /> : null}
+      heroAction={trailer ? <IconButton name={muted ? 'volumeOff' : 'volume'} variant="filled" onPress={toggleSound} /> : null}
     >
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 22 }}>
-        {resumeEp || firstEp ? (
-          <Button
-            label={resumeEp ? `Weiter · S${resumeEp.season} F${resumeEp.episode}` : 'Folge 1 ansehen'}
-            icon="play"
-            hasTVPreferredFocus
-            onPress={() => playEpisode((resumeEp ?? firstEp)!)}
-          />
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 24, alignItems: 'center' }}>
+        {resume ? (
+          <Button label={resumeLabel(resume)} icon="play" hasTVPreferredFocus onPress={() => playEpisode(resume.episode, resume.mode === 'next' || resume.mode === 'again')} />
         ) : null}
         <Button label={fav ? 'Auf der Merkliste' : 'Zur Merkliste'} icon={fav ? 'heartFilled' : 'heart'} variant="secondary" onPress={() => toggleFavorite(favKey(main))} />
       </View>
 
-      {loading ? <ActivityIndicator color={colors.accent} style={{ marginTop: 24, alignSelf: 'flex-start' }} /> : null}
+      {loading ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 22 }}>
+          <ActivityIndicator color={colors.primary} />
+          <Text style={[body(13), { color: colors.muted }]}>Folgen werden geladen …</Text>
+        </View>
+      ) : null}
       {error ? (
-        <View style={{ marginHorizontal: -layout.padX }}>
+        <View style={{ marginHorizontal: -20 }}>
           <ErrorBox message={`Die Folgen konnten nicht geladen werden. ${error}`} onRetry={load} />
         </View>
       ) : null}
+      {info && !episodes.length && !error ? <Text style={[body(13.5), { color: colors.muted, marginTop: 20 }]}>Keine Folgen verfügbar. Bitte die Playlist in den Einstellungen aktualisieren.</Text> : null}
 
       {info && info.seasons.length > 1 ? (
         <FlatList
@@ -100,42 +193,64 @@ export default function SeriesScreen() {
           data={info.seasons}
           keyExtractor={(n) => String(n)}
           showsHorizontalScrollIndicator={false}
-          style={{ marginTop: 24 }}
-          contentContainerStyle={{ gap: 8 }}
-          renderItem={({ item }) => <Chip label={`Staffel ${item}`} selected={season === item} onPress={() => setSeason(item)} />}
+          style={{ marginTop: 26 }}
+          contentContainerStyle={{ gap: 22 }}
+          renderItem={({ item }) => (
+            <Focusable onPress={() => setSeason(item)} onFocus={isTV ? () => setSeason(item) : undefined} style={{ paddingBottom: 8 }}>
+              {(focused) => (
+                <>
+                  <Text style={[display(isTV ? 16 : 15, 600), { color: season === item || focused ? '#fff' : white(0.45) }]}>Staffel {item}</Text>
+                  <View style={{ height: 3, borderRadius: 2, marginTop: 6, backgroundColor: season === item ? colors.primary : focused ? white(0.3) : 'transparent' }} />
+                </>
+              )}
+            </Focusable>
+          )}
         />
       ) : null}
 
-      {info && !info.episodes.length && !error ? <Text style={styles.noEps}>Für diese Serie sind beim Anbieter keine Folgen hinterlegt.</Text> : null}
-
       <View style={{ marginTop: 16, gap: 10 }}>
-        {episodes.map((ep) => {
+        {seasonEpisodes.map((ep) => {
           const h = history.find((x) => x.key === `episode:${ep.id}`);
+          const next = resume?.episode.id === ep.id && resume.mode !== 'start';
+          const img = ep.image;
+          const desc = epPlots[ep.id] ?? ep.plot;
           return (
-            <Focusable key={ep.id} onPress={() => playEpisode(ep)} style={styles.episode} focusedStyle={styles.episodeFocused} scaleOnFocus={false}>
+            <Focusable key={ep.id} onPress={() => playEpisode(ep)} style={[styles.episode, next && styles.episodeNext]} focusedStyle={styles.episodeFocused}>
               {(focused) => (
                 <>
-                  <View style={styles.epThumb}>
-                    {ep.image ? <Image source={{ uri: ep.image }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" /> : null}
-                    <View style={styles.epPlay}>
-                      <Icon name="play" size={s(16)} color="#fff" />
-                    </View>
-                    {h && h.duration ? (
-                      <View style={styles.epTrack}>
-                        <View style={[styles.epBar, { width: `${Math.min(100, (h.position / h.duration) * 100)}%` }]} />
+                  {next ? <Text style={[body(9.5, 800), { color: colors.primary, letterSpacing: 1.6, marginBottom: 10 }]}>ALS NÄCHSTES</Text> : null}
+                  <View style={{ flexDirection: 'row', gap: 14 }}>
+                    <View style={styles.thumb}>
+                      {img ? (
+                        <Image source={{ uri: img }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" />
+                      ) : main.backdrop || main.poster ? (
+                        <Image source={{ uri: main.backdrop || main.poster }} style={[StyleSheet.absoluteFill, { opacity: 0.7 }]} contentFit="cover" blurRadius={2} cachePolicy="memory-disk" />
+                      ) : null}
+                      <View style={[StyleSheet.absoluteFill, { backgroundColor: black(focused ? 0.1 : 0.3), alignItems: 'center', justifyContent: 'center' }]}>
+                        <Icon name="play" size={s(20)} color="#fff" />
                       </View>
-                    ) : null}
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.epTitle, focused && { color: colors.accent }]} numberOfLines={2}>
-                      {ep.episode}. {ep.title}
-                    </Text>
-                    {ep.duration ? <Text style={styles.epMeta}>{ep.duration}</Text> : null}
-                    {ep.plot ? (
-                      <Text style={styles.epPlot} numberOfLines={2}>
-                        {ep.plot}
+                      <View style={styles.epBadge}>
+                        <Text style={[body(10, 700), { color: '#fff' }]}>
+                          S{ep.season} E{ep.episode}
+                        </Text>
+                      </View>
+                      {h && h.duration ? <ProgressBar value={h.position / h.duration} height={3} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, borderRadius: 0 }} /> : null}
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={[body(14.5, 600), { color: focused ? '#fff' : white(0.92) }]} numberOfLines={2}>
+                        {epTitle(ep)}
                       </Text>
-                    ) : null}
+                      {ep.duration || (h && !next) ? (
+                        <Text style={[body(11.5), { color: colors.muted, marginTop: 3 }]} numberOfLines={1}>
+                          {[ep.duration, h && h.duration && h.position / h.duration < 0.95 ? 'Weiter ansehen' : null].filter(Boolean).join(' · ')}
+                        </Text>
+                      ) : null}
+                      {desc ? (
+                        <Text style={[body(12), { color: white(0.45), marginTop: 4 }]} numberOfLines={2}>
+                          {desc}
+                        </Text>
+                      ) : null}
+                    </View>
                   </View>
                 </>
               )}
@@ -144,22 +259,17 @@ export default function SeriesScreen() {
         })}
       </View>
 
-      <View style={{ marginHorizontal: isTV ? 0 : -layout.padX }}>
-        <PosterRow title="Das könnte dir auch gefallen" items={similar(catalog, main)} onPress={(i) => router.replace(`/series/${i.id}`)} />
-      </View>
+      <GenrePills genres={genres} />
+      <CastRow cast={info?.cast ? info.cast.split(/\s*,\s*/).filter(Boolean).map((name) => ({ name })) : undefined} />
+      <SimilarRow cat={catalog} item={main} replace />
     </DetailLayout>
   );
 }
 
 const styles = StyleSheet.create({
-  noEps: { color: colors.textDim, fontFamily: 'Manrope_400Regular', fontSize: font.body, marginTop: 20 },
-  episode: { flexDirection: 'row', gap: 14, padding: 8, borderRadius: radius.md, borderWidth: 2, borderColor: 'transparent', backgroundColor: colors.surface },
-  episodeFocused: { borderColor: colors.accent },
-  epThumb: { width: s(140), height: s(80), borderRadius: radius.sm, overflow: 'hidden', backgroundColor: colors.surface2, alignItems: 'center', justifyContent: 'center' },
-  epPlay: { width: s(34), height: s(34), borderRadius: s(17), backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
-  epTrack: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, backgroundColor: 'rgba(255,255,255,0.25)' },
-  epBar: { height: 3, backgroundColor: colors.accent },
-  epTitle: { color: colors.text, fontSize: font.body, fontFamily: 'Manrope_700Bold' },
-  epMeta: { color: colors.textFaint, fontFamily: 'Manrope_400Regular', fontSize: font.small, marginTop: 2 },
-  epPlot: { color: colors.textDim, fontFamily: 'Manrope_400Regular', fontSize: font.small, marginTop: 4 },
+  episode: { padding: s(14), borderRadius: s(22), backgroundColor: white(0.03), borderWidth: 1, borderColor: white(0.06) },
+  episodeNext: { backgroundColor: primary(0.07), borderColor: primary(0.4) },
+  episodeFocused: { borderColor: colors.primary, backgroundColor: white(0.06) },
+  thumb: { width: s(isTV ? 208 : 136), height: s(isTV ? 117 : 77), borderRadius: s(14), overflow: 'hidden', backgroundColor: white(0.06) },
+  epBadge: { position: 'absolute', top: 6, right: 6, backgroundColor: black(0.8), borderRadius: 999, paddingHorizontal: 7, paddingVertical: 2 },
 });

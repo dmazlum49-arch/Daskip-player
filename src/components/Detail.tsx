@@ -15,6 +15,10 @@ export function DetailLayout({
   title,
   meta,
   plot,
+  originalTitle,
+  heroOverlay,
+  heroAction,
+  plotMoreLabel,
   children,
 }: {
   backdrop?: string;
@@ -23,13 +27,17 @@ export function DetailLayout({
   title: string;
   meta: (string | undefined | null | false)[];
   plot?: string;
+  originalTitle?: string;
+  heroOverlay?: React.ReactNode;
+  heroAction?: React.ReactNode;
+  plotMoreLabel?: string;
   children?: React.ReactNode;
 }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { height: winH } = useWindowDimensions();
+  const { height: winH, width: winW } = useWindowDimensions();
   const [expanded, setExpanded] = useState(false);
-  const heroH = isTV ? Math.min(winH * 0.62, s(560)) : Math.min(winH * 0.48, 420);
+  const heroH = isTV ? Math.min(Math.max((winW * 9) / 16, s(450)), winH * 0.7) : Math.max((winW * 9) / 16 + insets.top, 280);
   const img = backdrop || poster;
   const y = useRef(new Animated.Value(20)).current;
   const o = useRef(new Animated.Value(0)).current;
@@ -45,6 +53,7 @@ export function DetailLayout({
       <ScrollView contentContainerStyle={{ paddingBottom: 60 }} showsVerticalScrollIndicator={false}>
         <View style={{ height: heroH }}>
           {img ? <Image source={{ uri: img }} style={StyleSheet.absoluteFill} contentFit="cover" transition={250} cachePolicy="memory-disk" blurRadius={backdrop ? 0 : 20} /> : null}
+          {heroOverlay}
           <LinearGradient colors={['rgba(7,7,8,0.55)', 'rgba(7,7,8,0)', colors.bg]} locations={[0, 0.35, 1]} style={StyleSheet.absoluteFill} />
           {isTV ? <LinearGradient colors={[colors.bg, 'rgba(7,7,8,0)']} start={{ x: 0, y: 0 }} end={{ x: 0.7, y: 0 }} style={StyleSheet.absoluteFill} /> : null}
           {!isTV ? (
@@ -52,6 +61,7 @@ export function DetailLayout({
               <IconButton name="back" onPress={() => router.back()} style={styles.back} accessibilityLabel="Zurück" />
             </View>
           ) : null}
+          {heroAction ? <View style={{ position: 'absolute', right: layout.padX, bottom: s(isTV ? 120 : 28) }}>{heroAction}</View> : null}
         </View>
         <Animated.View style={[styles.body, { opacity: o, transform: [{ translateY: y }] }]}>
           <View style={isTV ? { flexDirection: 'row', gap: s(32) } : undefined}>
@@ -61,7 +71,12 @@ export function DetailLayout({
                 <View style={styles.badgeDot} />
                 <Text style={[body(10, 800), { color: white(0.6), letterSpacing: 2.4 }]}>{badge}</Text>
               </View>
-              <Text style={[display(isTV ? 48 : 30, 700), styles.title]}>{title.toUpperCase()}</Text>
+              <Text style={[display(isTV ? 48 : 30, 700), styles.title]} numberOfLines={3}>
+                {title.toUpperCase()}
+              </Text>
+              {originalTitle && originalTitle.toLowerCase() !== title.toLowerCase() ? (
+                <Text style={[body(14), { color: white(0.45), fontStyle: 'italic', marginTop: 6 }]}>{originalTitle}</Text>
+              ) : null}
               <View style={styles.metaRow}>
                 {meta.filter(Boolean).map((m, i) => {
                   const t = String(m);
@@ -98,7 +113,7 @@ export function DetailLayout({
 
 const styles = StyleSheet.create({
   back: { backgroundColor: 'rgba(0,0,0,0.45)', borderWidth: 1, borderColor: white(0.15) },
-  body: { paddingHorizontal: layout.padX, marginTop: isTV ? -s(180) : -s(60) },
+  body: { paddingHorizontal: layout.padX, marginTop: isTV ? -s(180) : -s(24) },
   tvPoster: { width: s(200), height: s(300), borderRadius: s(18), borderWidth: 1, borderColor: white(0.08) },
   badge: {
     flexDirection: 'row',

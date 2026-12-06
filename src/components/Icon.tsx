@@ -22,7 +22,10 @@ export type IconName =
   | 'list'
   | 'sort'
   | 'up'
-  | 'down';
+  | 'down'
+  | 'volume'
+  | 'volumeOff'
+  | 'user';
 
 type Props = { name: IconName; size?: number; color?: string; strokeWidth?: number };
 
@@ -93,6 +96,27 @@ export function Icon({ name, size = 22, color = '#fff', strokeWidth = 2 }: Props
         return <Path {...p} d="m5 15 7-7 7 7" />;
       case 'down':
         return <Path {...p} d="m5 9 7 7 7-7" />;
+      case 'volume':
+        return (
+          <>
+            <Path {...p} fill={color} d="M11 5 6 9H3v6h3l5 4z" />
+            <Path {...p} d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />
+          </>
+        );
+      case 'volumeOff':
+        return (
+          <>
+            <Path {...p} fill={color} d="M11 5 6 9H3v6h3l5 4z" />
+            <Path {...p} d="m22 9-6 6M16 9l6 6" />
+          </>
+        );
+      case 'user':
+        return (
+          <>
+            <Circle {...p} cx={12} cy={8} r={4} />
+            <Path {...p} d="M4 21a8 8 0 0 1 16 0" />
+          </>
+        );
       case 'refresh':
         return <Path {...p} d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" />;
       case 'star':

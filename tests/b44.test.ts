@@ -31,3 +31,13 @@ test('displayTitle like the web app', () => {
   assert.equal(displayTitle('|DE| Der Pate 4K').title, 'Der Pate');
   assert.ok(spotlightScore({ title: 'AZ - love', popularity: 9 }) < spotlightScore({ title: 'Love', popularity: 9, poster: 'x' }));
 });
+
+import { providerEpisodeName, youtubeId } from '../src/b44/text';
+test('episode names and trailer ids like the web app', () => {
+  assert.equal(providerEpisodeName('S02E01'), '');
+  assert.equal(providerEpisodeName('DE - The Rookie - S02E01 - Impact', 'The Rookie'), 'Impact');
+  assert.equal(providerEpisodeName('The Rookie 2x01 Impact 1080p', 'The Rookie'), 'Impact');
+  assert.equal(providerEpisodeName('Folge 3'), '');
+  assert.equal(youtubeId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(youtubeId('https://youtu.be/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+});
