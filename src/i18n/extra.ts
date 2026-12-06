@@ -3,6 +3,7 @@
 export const EXTRA: Record<string, Record<string, string>> = {
   de: {
     'player.loading': 'Wird geladen …',
+    'player.seek': 'Spulen',
     'player.live': 'LIVE',
     'player.behindLive': 'Hinter Live',
     'player.goLive': 'Live',
@@ -58,6 +59,7 @@ export const EXTRA: Record<string, Record<string, string>> = {
   },
   en: {
     'player.loading': 'Loading …',
+    'player.seek': 'Seek',
     'player.live': 'LIVE',
     'player.behindLive': 'Behind live',
     'player.goLive': 'Live',

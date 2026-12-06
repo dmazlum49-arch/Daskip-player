@@ -17,6 +17,7 @@ import {
   StyleSheet,
   Text,
   TVEventControl,
+  TVFocusGuideView,
   useTVEventHandler,
   useWindowDimensions,
   View,
@@ -113,6 +114,9 @@ export default function PlayerScreen() {
   const [notice, setNotice] = useState<string | null>(null);
   const [endCard, setEndCard] = useState<{ next: PlayerPayload | null; countdown: number | null } | null>(null);
   const [introReady, setIntroReady] = useState(false);
+  const [barFocused, setBarFocused] = useState(false);
+  const tvScrub = useRef<number | null>(null);
+  const tvScrubTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fade = useRef(new Animated.Value(1)).current;
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seekedRef = useRef(false);
@@ -185,14 +189,14 @@ export default function PlayerScreen() {
       if (hideTimer.current) clearTimeout(hideTimer.current);
       if (!keep)
         hideTimer.current = setTimeout(() => {
-          Animated.timing(fade, { toValue: 0, duration: 250, useNativeDriver: true }).start(() => setVisible(false));
+          Animated.timing(fade, { toValue: 0, duration: 250, useNativeDriver: true }).start(({ finished }) => finished && setVisible(false));
         }, HIDE_AFTER);
     },
     [fade]
   );
   const hideControls = useCallback(() => {
     if (hideTimer.current) clearTimeout(hideTimer.current);
-    Animated.timing(fade, { toValue: 0, duration: 250, useNativeDriver: true }).start(() => setVisible(false));
+    Animated.timing(fade, { toValue: 0, duration: 250, useNativeDriver: true }).start(({ finished }) => finished && setVisible(false));
   }, [fade]);
 
   useEffect(() => {
@@ -423,19 +427,54 @@ export default function PlayerScreen() {
     };
   }, [menu, visible, status, showControls, leave]);
 
+  // TV: scrubbing on the focused seek bar — collect presses, seek once after a short pause
+  const tvScrubBy = (sec: number) => {
+    const d = eng.duration;
+    if (!(d > 0)) return;
+    const base = tvScrub.current ?? eng.time;
+    const target = Math.min(Math.max(0, base + sec), Math.max(0, d - 1));
+    tvScrub.current = target;
+    setScrub(target / d);
+    showControls();
+    if (tvScrubTimer.current) clearTimeout(tvScrubTimer.current);
+    tvScrubTimer.current = setTimeout(() => {
+      const to = tvScrub.current;
+      tvScrub.current = null;
+      setScrub(null);
+      if (to !== null) seekTo(to);
+      showControls();
+    }, 700);
+  };
+  useEffect(() => () => {
+    if (tvScrubTimer.current) clearTimeout(tvScrubTimer.current);
+  }, []);
+
   useTVEventHandler((evt) => {
     if (!isTV || !evt || menu || endCard) return;
     const type = evt.eventType;
+    if (type === 'focus' || type === 'blur') return;
     if (type === 'playPause') return togglePlay();
     if (visible) {
+      if (!isLive && barFocused) {
+        if (type === 'left' || type === 'swipeLeft') return tvScrubBy(-10);
+        if (type === 'right' || type === 'swipeRight') return tvScrubBy(10);
+        if (type === 'longLeft') return tvScrubBy(-60);
+        if (type === 'longRight') return tvScrubBy(60);
+      }
       showControls();
       return;
     }
+    // controls hidden: the remote acts directly
+    if (type === 'select') {
+      if (showIntro) return seekTo(introEnd);
+      if (showUpNext && nextPayload) return switchTo(nextPayload);
+      return showControls();
+    }
     if (isLive && (type === 'up' || type === 'swipeUp')) return zap(-1);
     if (isLive && (type === 'down' || type === 'swipeDown')) return zap(1);
-    if (!isLive && type === 'left') return seekBy(-10);
-    if (!isLive && type === 'right') return seekBy(10);
-    if (type === 'select') showControls();
+    if (!isLive && (type === 'left' || type === 'longLeft')) return seekBy(type === 'longLeft' ? -60 : -10);
+    if (!isLive && (type === 'right' || type === 'longRight')) return seekBy(type === 'longRight' ? 60 : 10);
+    if (type === 'up' || type === 'down' || type === 'menu') showControls();
   });
 
   // phone: tap toggles controls, vertical swipe zaps live channels
@@ -531,7 +570,7 @@ export default function PlayerScreen() {
       )}
 
       {/* tap layer */}
-      <Pressable style={StyleSheet.absoluteFill} onPress={() => (visible ? hideControls() : showControls())} focusable={false} />
+      {!isTV ? <Pressable style={StyleSheet.absoluteFill} onPress={() => (visible ? hideControls() : showControls())} /> : null}
 
       {status === 'loading' && !errorMsg ? (
         <View style={styles.center} pointerEvents="none">
@@ -546,7 +585,7 @@ export default function PlayerScreen() {
           <LinearGradient colors={[black(0.75), 'transparent']} style={[styles.shade, { top: 0 }]} pointerEvents="none" />
           <LinearGradient colors={['transparent', black(0.8)]} style={[styles.shade, { bottom: 0 }]} pointerEvents="none" />
 
-          <View style={[styles.top, { paddingTop: insets.top + (isTV ? s(30) : 8), paddingLeft: insets.left + layout.padX - 8, paddingRight: insets.right + layout.padX - 8 }]} pointerEvents="box-none">
+          <Guide style={[styles.top, { paddingTop: insets.top + (isTV ? s(30) : 8), paddingLeft: insets.left + layout.padX - 8, paddingRight: insets.right + layout.padX - 8 }]}>
             <IconButton name="back" onPress={leave} variant="filled" accessibilityLabel={t('common.back')} />
             <View style={{ flex: 1, marginLeft: 12 }} pointerEvents="none">
               <Text style={[display(isTV ? 20 : 16, 600), { color: '#fff' }]} numberOfLines={1}>
@@ -564,10 +603,10 @@ export default function PlayerScreen() {
               ) : null}
             </View>
             <IconButton name="settings" variant="filled" onPress={() => setMenu('settings')} accessibilityLabel={t('player.settings')} />
-          </View>
+          </Guide>
 
           {status !== 'error' ? (
-            <View style={styles.middle} pointerEvents="box-none">
+            <Guide style={styles.middle}>
               {!isLive || time.offset !== null ? (
                 <Focusable onPress={() => seekBy(-10)} style={styles.skip} focusedStyle={{ backgroundColor: white(0.22) }} accessibilityLabel={t('player.back10')}>
                   <Icon name="back" size={s(22)} color="#fff" />
@@ -590,7 +629,7 @@ export default function PlayerScreen() {
                   <Text style={[body(10, 700), { color: '#fff' }]}>10</Text>
                 </Focusable>
               ) : null}
-            </View>
+            </Guide>
           ) : null}
 
           <View style={[styles.bottom, { paddingBottom: insets.bottom + (isTV ? s(40) : 16) }]} pointerEvents="box-none">
@@ -615,6 +654,25 @@ export default function PlayerScreen() {
                     <Text style={[body(14, 600), { color: '#fff', fontVariant: ['tabular-nums'] }]}>{clock(pos)}</Text>
                   </View>
                 ) : null}
+                {isTV ? (
+                  <Guide>
+                    <Focusable
+                      onPress={togglePlay}
+                      onFocus={() => {
+                        setBarFocused(true);
+                        showControls();
+                      }}
+                      onBlur={() => setBarFocused(false)}
+                      style={styles.barTouch}
+                      accessibilityLabel={t('player.seek')}
+                    >
+                      <View style={[styles.barTrack, barFocused && styles.barTrackFocused]}>
+                        <View style={[styles.barFill, { width: `${progress * 100}%` }]} />
+                        <View style={[styles.barKnob, barFocused && styles.barKnobFocused, { left: `${progress * 100}%` }]} />
+                      </View>
+                    </Focusable>
+                  </Guide>
+                ) : (
                 <View style={styles.barTouch} {...seekPan.panHandlers}>
                   <View style={styles.barTrack}>
                     <View style={[styles.barBuffer, { width: `${Math.min(100, dur ? ((useVlc ? 0 : player.bufferedPosition || 0) / dur) * 100 : 0)}%` }]} />
@@ -622,6 +680,7 @@ export default function PlayerScreen() {
                     <View style={[styles.barKnob, { left: `${progress * 100}%` }]} />
                   </View>
                 </View>
+                )}
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 }}>
                   <Text style={[body(12.5, 500), styles.timeText]}>{clock(pos)}</Text>
                   <Text style={[body(12.5, 500), styles.timeText]}>−{clock(Math.max(0, dur - pos))}</Text>
@@ -635,7 +694,7 @@ export default function PlayerScreen() {
       {/* skip intro / up next */}
       {showIntro ? (
         <View style={[styles.cornerAction, { bottom: insets.bottom + (visible ? s(110) : s(40)) }]}>
-          <Button label={t('player.skipIntro')} variant="secondary" compact onPress={() => seekTo(introEnd)} />
+          <Button label={t('player.skipIntro')} variant="secondary" compact hasTVPreferredFocus={isTV} onPress={() => seekTo(introEnd)} />
         </View>
       ) : showUpNext && nextPayload ? (
         <View style={[styles.cornerAction, { bottom: insets.bottom + (visible ? s(110) : s(40)) }]}>
@@ -644,7 +703,7 @@ export default function PlayerScreen() {
             <Text style={[body(13, 600), { color: '#fff', marginTop: 4, maxWidth: s(260) }]} numberOfLines={1}>
               {nextPayload.request.subtitle}
             </Text>
-            <Button label={t('detail.play')} icon="play" compact onPress={() => switchTo(nextPayload)} style={{ marginTop: 10, alignSelf: 'flex-start' }} />
+            <Button label={t('detail.play')} icon="play" compact hasTVPreferredFocus={isTV} onPress={() => switchTo(nextPayload)} style={{ marginTop: 10, alignSelf: 'flex-start' }} />
           </View>
         </View>
       ) : null}
@@ -892,6 +951,8 @@ const styles = StyleSheet.create({
   bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: layout.padX },
   barTouch: { paddingVertical: 12 },
   barTrack: { height: 5, borderRadius: 3, backgroundColor: white(0.25) },
+  barTrackFocused: { height: 9, borderRadius: 5, backgroundColor: white(0.35) },
+  barKnobFocused: { top: -3, transform: [{ scale: 1.6 }], backgroundColor: colors.primary },
   barBuffer: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 3, backgroundColor: white(0.15) },
   barFill: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 3, backgroundColor: colors.primary },
   barKnob: { position: 'absolute', top: -5, width: 15, height: 15, marginLeft: -7, borderRadius: 8, backgroundColor: '#fff' },
@@ -908,3 +969,19 @@ const styles = StyleSheet.create({
   sheet: { backgroundColor: colors.elevated, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, borderWidth: 1, borderColor: white(0.08) },
   opt: { paddingHorizontal: 14, height: 38, borderRadius: 999, backgroundColor: white(0.06), justifyContent: 'center', borderWidth: 2, borderColor: 'transparent' },
 });
+
+// TV: a focus guide per control row, so up/down always lands on a button (and returns to the last one used)
+function Guide({ style, children }: { style?: any; children: React.ReactNode }) {
+  if (!isTV || !TVFocusGuideView) {
+    return (
+      <View style={style} pointerEvents="box-none">
+        {children}
+      </View>
+    );
+  }
+  return (
+    <TVFocusGuideView autoFocus style={style}>
+      {children}
+    </TVFocusGuideView>
+  );
+}
