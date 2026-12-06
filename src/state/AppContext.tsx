@@ -137,6 +137,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Boot: device identity, local data, playlists from the server, then the catalog.
   useEffect(() => {
     (async () => {
+      if (process.env.EXPO_PUBLIC_MOCK === '1') {
+        const { mockCatalog, mockPlaylist } = require('../b44/mock');
+        setDeviceState({ mac: '0A:7F:3C:91:5E:D2', key: 'K7MR4QX9' });
+        setPlaylists([mockPlaylist]);
+        setActiveId('mock');
+        setRawCatalog(mockCatalog());
+        setBooting(false);
+        return;
+      }
       const [dev, favs, hist, st, savedActive] = await Promise.all([
         getDevice(),
         storage.getFavorites(),

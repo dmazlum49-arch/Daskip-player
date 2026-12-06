@@ -1,10 +1,10 @@
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
-import React, { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Easing, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, font, isTV, layout, radius, s } from '../theme';
+import { body, colors, display, isTV, layout, s, white } from '../theme';
 import { Icon } from './Icon';
 import { Focusable, IconButton } from './ui';
 
@@ -27,93 +27,105 @@ export function DetailLayout({
 }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { height: winH } = useWindowDimensions();
   const [expanded, setExpanded] = useState(false);
-  const heroH = isTV ? s(360) : 330;
+  const heroH = isTV ? Math.min(winH * 0.62, s(560)) : Math.min(winH * 0.48, 420);
   const img = backdrop || poster;
+  const y = useRef(new Animated.Value(20)).current;
+  const o = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(y, { toValue: 0, duration: 450, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: true }),
+      Animated.timing(o, { toValue: 1, duration: 450, useNativeDriver: true }),
+    ]).start();
+  }, [y, o]);
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView contentContainerStyle={{ paddingBottom: 60 }}>
+    <View style={{ flex: 1 }}>
+      <ScrollView contentContainerStyle={{ paddingBottom: 60 }} showsVerticalScrollIndicator={false}>
         <View style={{ height: heroH }}>
-          {img ? <Image source={{ uri: img }} style={StyleSheet.absoluteFill} contentFit="cover" transition={200} cachePolicy="memory-disk" blurRadius={backdrop ? 0 : 18} /> : null}
-          <LinearGradient colors={['rgba(5,6,8,0.5)', 'rgba(5,6,8,0)', colors.bg]} locations={[0, 0.35, 1]} style={StyleSheet.absoluteFill} />
+          {img ? <Image source={{ uri: img }} style={StyleSheet.absoluteFill} contentFit="cover" transition={250} cachePolicy="memory-disk" blurRadius={backdrop ? 0 : 20} /> : null}
+          <LinearGradient colors={['rgba(7,7,8,0.55)', 'rgba(7,7,8,0)', colors.bg]} locations={[0, 0.35, 1]} style={StyleSheet.absoluteFill} />
+          {isTV ? <LinearGradient colors={[colors.bg, 'rgba(7,7,8,0)']} start={{ x: 0, y: 0 }} end={{ x: 0.7, y: 0 }} style={StyleSheet.absoluteFill} /> : null}
           {!isTV ? (
             <View style={{ position: 'absolute', top: insets.top + 8, left: 12 }}>
-              <IconButton name="back" onPress={() => router.back()} style={styles.back} />
+              <IconButton name="back" onPress={() => router.back()} style={styles.back} accessibilityLabel="Zurück" />
             </View>
           ) : null}
         </View>
-        <View style={[styles.body, isTV && { flexDirection: 'row', gap: s(32) }]}>
-          {isTV && poster ? (
-            <Image source={{ uri: poster }} style={styles.tvPoster} contentFit="cover" cachePolicy="memory-disk" />
-          ) : null}
-          <View style={{ flex: 1 }}>
-            <View style={styles.badge}>
-              <View style={styles.badgeDot} />
-              <Text style={styles.badgeText}>{badge}</Text>
+        <Animated.View style={[styles.body, { opacity: o, transform: [{ translateY: y }] }]}>
+          <View style={isTV ? { flexDirection: 'row', gap: s(32) } : undefined}>
+            {isTV && poster ? <Image source={{ uri: poster }} style={styles.tvPoster} contentFit="cover" cachePolicy="memory-disk" /> : null}
+            <View style={{ flex: 1 }}>
+              <View style={styles.badge}>
+                <View style={styles.badgeDot} />
+                <Text style={[body(10, 800), { color: white(0.6), letterSpacing: 2.4 }]}>{badge}</Text>
+              </View>
+              <Text style={[display(isTV ? 48 : 30, 700), styles.title]}>{title.toUpperCase()}</Text>
+              <View style={styles.metaRow}>
+                {meta.filter(Boolean).map((m, i) => {
+                  const t = String(m);
+                  const star = t.startsWith('★');
+                  return (
+                    <View key={i} style={styles.metaPill}>
+                      {star ? <Icon name="star" size={s(12)} color={colors.star} /> : null}
+                      <Text style={[body(11.5, 600), { color: white(0.8) }]}>{t.replace('★', '').trim()}</Text>
+                    </View>
+                  );
+                })}
+              </View>
+              {plot ? (
+                <>
+                  <Text style={[body(15), styles.plot]} numberOfLines={expanded ? undefined : 3}>
+                    {plot}
+                  </Text>
+                  {plot.length > 140 ? (
+                    <Focusable onPress={() => setExpanded((v) => !v)} style={styles.more} focusedStyle={{ borderColor: colors.primary }}>
+                      <Text style={[body(14, 700), { color: '#fff' }]}>{expanded ? 'Weniger anzeigen' : 'Mehr anzeigen'}</Text>
+                      <Icon name={expanded ? 'up' : 'chevronDown'} size={s(15)} color="#fff" />
+                    </Focusable>
+                  ) : null}
+                </>
+              ) : null}
+              {children}
             </View>
-            <Text style={styles.title}>{title}</Text>
-            <View style={styles.metaRow}>
-              {meta.filter(Boolean).map((m, i) => (
-                <View key={i} style={styles.metaPill}>
-                  {String(m).startsWith('★') ? <Icon name="star" size={s(13)} color={colors.star} /> : null}
-                  <Text style={styles.metaText}>{String(m).replace('★', '').trim()}</Text>
-                </View>
-              ))}
-            </View>
-            {plot ? (
-              <>
-                <Text style={styles.plot} numberOfLines={expanded ? undefined : 3}>
-                  {plot}
-                </Text>
-                {plot.length > 140 ? (
-                  <Focusable onPress={() => setExpanded((v) => !v)} style={styles.more} scaleOnFocus={false}>
-                    <Text style={styles.moreText}>{expanded ? 'Weniger anzeigen' : 'Mehr anzeigen'}</Text>
-                    <Icon name={expanded ? 'up' : 'chevronDown'} size={s(16)} color={colors.text} />
-                  </Focusable>
-                ) : null}
-              </>
-            ) : null}
-            {children}
           </View>
-        </View>
+        </Animated.View>
       </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  back: { backgroundColor: 'rgba(0,0,0,0.5)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)' },
-  body: { paddingHorizontal: layout.padX, marginTop: isTV ? -s(160) : -40 },
-  tvPoster: { width: s(220), height: s(330), borderRadius: radius.lg },
+  back: { backgroundColor: 'rgba(0,0,0,0.45)', borderWidth: 1, borderColor: white(0.15) },
+  body: { paddingHorizontal: layout.padX, marginTop: isTV ? -s(180) : -s(60) },
+  tvPoster: { width: s(200), height: s(300), borderRadius: s(18), borderWidth: 1, borderColor: white(0.08) },
   badge: {
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
     gap: 8,
     borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: 'rgba(16,19,24,0.8)',
+    borderColor: white(0.1),
+    backgroundColor: 'rgba(17,17,19,0.7)',
     borderRadius: 999,
     paddingHorizontal: 14,
     paddingVertical: 6,
   },
-  badgeDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.accent },
-  badgeText: { color: colors.textDim, fontSize: font.small, fontWeight: '800', letterSpacing: 3 },
-  title: { color: colors.text, fontSize: font.h1 + 6, fontWeight: '900', marginTop: 14 },
+  badgeDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.primary },
+  title: { color: '#fff', marginTop: 14, letterSpacing: -0.6 },
   metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
   metaPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: white(0.1),
+    backgroundColor: white(0.07),
     borderRadius: 999,
     paddingHorizontal: 12,
-    paddingVertical: 5,
+    height: s(30),
   },
-  metaText: { color: colors.text, fontSize: font.small, fontWeight: '600' },
-  plot: { color: colors.textDim, fontSize: font.body + 1, lineHeight: (font.body + 1) * 1.5, marginTop: 16, maxWidth: 900 },
-  more: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: 8, padding: 4, borderRadius: 6, borderWidth: 2, borderColor: 'transparent' },
-  moreText: { color: colors.text, fontSize: font.body, fontWeight: '700' },
+  plot: { color: white(0.7), lineHeight: s(15) * 1.5, marginTop: 16, maxWidth: s(720) },
+  more: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: 8, paddingVertical: 4, paddingHorizontal: 4, borderRadius: 6, borderWidth: 2, borderColor: 'transparent' },
 });

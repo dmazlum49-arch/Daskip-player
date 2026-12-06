@@ -90,5 +90,5 @@ const styles = StyleSheet.create({
     paddingLeft: 14,
     height: s(50),
   },
-  input: { flex: 1, color: colors.text, fontSize: font.body + 1, height: '100%' },
+  input: { flex: 1, color: colors.text, fontFamily: 'Manrope_400Regular', fontSize: font.body + 1, height: '100%' },
 });

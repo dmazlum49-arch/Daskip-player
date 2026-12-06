@@ -40,7 +40,7 @@ export function FavoritesTab() {
 
   return (
     <ScrollView contentContainerStyle={{ paddingTop: isTV ? s(8) : insets.top + 60, paddingBottom: BOTTOM_PAD }}>
-      <Text style={{ color: colors.text, fontSize: font.h1, fontWeight: '800', paddingHorizontal: layout.padX }}>Favoriten</Text>
+      <Text style={{ color: colors.text, fontSize: font.h1, fontFamily: 'Sora_700Bold', paddingHorizontal: layout.padX }}>Favoriten</Text>
       {empty ? (
         <Empty title="Noch keine Favoriten" text="Speichere Sender, Filme und Serien mit dem Herz, damit sie hier erscheinen." />
       ) : null}

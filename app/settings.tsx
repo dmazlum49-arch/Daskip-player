@@ -145,15 +145,15 @@ export default function Settings() {
 
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: layout.padX - 6, marginBottom: 10 },
-  title: { color: colors.text, fontSize: font.h1, fontWeight: '800' },
+  title: { color: colors.text, fontSize: font.h1, fontFamily: 'Sora_700Bold' },
   section: { marginHorizontal: layout.padX, marginTop: 18, padding: 18, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  sectionTitle: { color: colors.text, fontSize: font.h2 - 2, fontWeight: '800', marginBottom: 10 },
+  sectionTitle: { color: colors.text, fontSize: font.h2 - 2, fontFamily: 'Sora_700Bold', marginBottom: 10 },
   row: { flexDirection: 'row', justifyContent: 'space-between', gap: 20, paddingVertical: 7 },
-  rowLabel: { color: colors.textDim, fontSize: font.body },
-  rowValue: { color: colors.text, fontSize: font.body, flexShrink: 1, textAlign: 'right' },
+  rowLabel: { color: colors.textDim, fontFamily: 'Manrope_400Regular', fontSize: font.body },
+  rowValue: { color: colors.text, fontFamily: 'Manrope_400Regular', fontSize: font.body, flexShrink: 1, textAlign: 'right' },
   buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 16 },
-  msg: { color: colors.textDim, fontSize: font.small, marginTop: 10 },
-  help: { color: colors.textDim, fontSize: font.small, marginBottom: 12, lineHeight: 19 },
+  msg: { color: colors.textDim, fontFamily: 'Manrope_400Regular', fontSize: font.small, marginTop: 10 },
+  help: { color: colors.textDim, fontFamily: 'Manrope_400Regular', fontSize: font.small, marginBottom: 12, lineHeight: 19 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  version: { color: colors.textFaint, fontSize: font.tiny, textAlign: 'center', marginTop: 30 },
+  version: { color: colors.textFaint, fontFamily: 'Manrope_400Regular', fontSize: font.tiny, textAlign: 'center', marginTop: 30 },
 });

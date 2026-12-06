@@ -1,58 +1,73 @@
 import { useRouter } from 'expo-router';
 import React, { useMemo } from 'react';
-import { ScrollView, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import type { TabKey } from '../../app/index';
-import { Hero, LiveRow, PosterRow, ErrorBox } from '../components/ui';
-import type { LiveChannel, Movie, Series } from '../lib/types';
+import { Icon } from '../components/Icon';
+import { Button, ContinueRow, ErrorBox, Hero, LiveRow, PosterRow, RowFrame } from '../components/ui';
+import type { HistoryEntry, LiveChannel, Movie, Series } from '../lib/types';
 import { favKey, useApp } from '../state/AppContext';
 import { openPlayer } from '../state/player';
-import { isTV } from '../theme';
+import { body, colors, display, isTV, layout, s, white } from '../theme';
 
 export const BOTTOM_PAD = isTV ? 60 : 130;
 
-export function pickFeatured<T extends Movie | Series>(list: T[]): T | undefined {
-  const candidates = list.slice(0, 40).filter((x) => x.backdrop || x.poster);
-  if (!candidates.length) return list[0];
-  // stable per hour so it doesn't jump on every render
-  const seed = Math.floor(Date.now() / 3600_000);
-  return candidates[seed % candidates.length];
+export const byScore = <T extends { score?: number }>(list: T[]) => [...list].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+
+/** Same as the web app: items with an image, spotlight-sorted. */
+export function pickFeatured<T extends Movie | Series>(list: T[], n = 5): T[] {
+  return byScore(list.filter((x) => x.backdrop || x.poster)).slice(0, n);
 }
 
 export function HomeTab({ onNavigate }: { onNavigate: (t: TabKey) => void }) {
-  const { catalog, history, favorites, liveStream, movieStream, error, refresh } = useApp();
+  const { catalog, history, favorites, liveStream, movieStream, error, reloadCatalog } = useApp();
   const router = useRouter();
   const cat = catalog!;
 
-  const popularMovies = useMemo(() => [...cat.movies.slice(0, 3000)].sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, 20), [cat]);
-  const popularSeries = useMemo(() => [...cat.series.slice(0, 3000)].sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, 20), [cat]);
-  const featured = useMemo(() => pickFeatured<Movie | Series>([...popularSeries.slice(0, 10), ...popularMovies.slice(0, 10)]), [popularMovies, popularSeries]);
+  const { featured, popular, recent, shows } = useMemo(() => {
+    // limit the pools so sorting stays fast on 250,000 titles
+    const top = [...cat.moviesByScore.slice(0, 60), ...cat.seriesByScore.slice(0, 60)] as (Movie | Series)[];
+    const recent40 = ([...cat.movies.slice(0, 40), ...cat.series.slice(0, 40)] as (Movie | Series)[])
+      .sort((a, b) => (b.added ?? 0) - (a.added ?? 0))
+      .slice(0, 40);
+    return {
+      featured: pickFeatured(top),
+      popular: cat.moviesByScore.slice(0, 20),
+      recent: byScore(recent40).slice(0, 20),
+      shows: cat.seriesByScore.slice(0, 20),
+    };
+  }, [cat]);
 
   const continueItems = useMemo(() => {
-    const out: { item: Movie | Series; progress: number }[] = [];
+    const out: { item: Movie | Series; entry: HistoryEntry }[] = [];
     const seen = new Set<string>();
     for (const h of history) {
-      if (h.kind === 'live') continue;
+      if (h.kind === 'live' || h.position <= 10 || (h.duration && h.position / h.duration >= 0.95)) continue;
       const item = h.kind === 'movie' ? cat.movieById.get(h.itemId) : h.seriesId ? cat.seriesById.get(h.seriesId) : undefined;
       if (!item || seen.has(favKey(item))) continue;
       seen.add(favKey(item));
-      out.push({ item, progress: h.duration ? h.position / h.duration : 0 });
-      if (out.length >= 20) break;
+      out.push({ item, entry: h });
+      if (out.length >= 12) break;
     }
     return out;
   }, [history, cat]);
 
-  const liveChannels = useMemo(() => {
-    const favs = cat.live.filter((c) => favorites.has(favKey(c)));
-    const recent = history
-      .filter((h) => h.kind === 'live')
-      .map((h) => cat.liveById.get(h.itemId))
-      .filter(Boolean) as LiveChannel[];
-    const merged = [...recent, ...favs];
-    const unique = [...new Map(merged.map((c) => [c.id, c])).values()];
-    return unique.length ? unique.slice(0, 20) : cat.live.slice(0, 20);
-  }, [cat, favorites, history]);
+  const channels = useMemo(() => {
+    const recentIds = history.filter((h) => h.kind === 'live').map((h) => h.itemId);
+    const recentCh = recentIds.map((id) => cat.liveById.get(id)).filter(Boolean) as LiveChannel[];
+    const rest = cat.live.slice(0, 40).filter((c) => !recentIds.includes(c.id));
+    return [...recentCh, ...rest].slice(0, 20);
+  }, [cat, history]);
 
-  const topMovieCats = useMemo(() => cat.categories.movie.slice(0, 3), [cat]);
+  const favItems = useMemo(() => {
+    const out: (Movie | Series)[] = [];
+    for (const key of favorites) {
+      const id = key.slice(key.indexOf(':') + 1);
+      const item = key.startsWith('movie:') ? cat.movieById.get(id) : key.startsWith('series:') ? cat.seriesById.get(id) : undefined;
+      if (item) out.push(item);
+      if (out.length >= 20) break;
+    }
+    return out;
+  }, [cat, favorites]);
 
   const openItem = (i: Movie | Series) => router.push(i.kind === 'movie' ? `/movie/${i.id}` : `/series/${i.id}`);
   const playChannel = (c: LiveChannel, list: LiveChannel[]) =>
@@ -62,56 +77,55 @@ export function HomeTab({ onNavigate }: { onNavigate: (t: TabKey) => void }) {
       channelIndex: list.indexOf(c),
       history: { kind: 'live', itemId: c.id, title: c.name, image: c.logo },
     });
+  const playFeatured = (i: number) => {
+    const f = featured[i];
+    if (!f) return;
+    if (f.kind === 'movie') openPlayer(router, { request: movieStream(f), history: { kind: 'movie', itemId: f.id, title: f.name, image: f.poster } });
+    else openItem(f);
+  };
+
+  const empty = !cat.movies.length && !cat.series.length && !cat.live.length;
 
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: BOTTOM_PAD }} showsVerticalScrollIndicator={false}>
-      {featured ? (
-        <Hero
-          image={('backdrop' in featured && featured.backdrop) || featured.poster}
-          title={featured.name}
-          meta={featured.year ? String(featured.year) : undefined}
-          hasTVPreferredFocus
-          onPlay={() => {
-            if (featured.kind === 'movie') {
-              openPlayer(router, {
-                request: movieStream(featured),
-                history: { kind: 'movie', itemId: featured.id, title: featured.name, image: featured.poster },
-              });
-            } else openItem(featured);
+      <Hero
+        items={featured.map((f) => ({ key: favKey(f), image: f.backdrop || f.poster, title: f.name, year: f.year }))}
+        hasTVPreferredFocus
+        onPlay={playFeatured}
+        onInfo={(i) => featured[i] && openItem(featured[i])}
+      />
+      <View style={{ marginTop: featured.length ? -s(40) : 0 }}>
+        {error ? <ErrorBox message={error} onRetry={() => reloadCatalog().catch(() => {})} /> : null}
+        {empty ? (
+          <View style={{ marginHorizontal: layout.padX, padding: 24, borderRadius: s(20), backgroundColor: colors.card, maxWidth: s(512) }}>
+            <Text style={[display(20, 600), { color: '#fff' }]}>Noch keine Inhalte</Text>
+            <Text style={[body(13.5), { color: colors.muted, marginTop: 8 }]}>In dieser Playlist wurden noch keine Sender, Filme oder Serien gefunden.</Text>
+            <Button label="Playlist verwalten" variant="secondary" compact onPress={() => router.push('/settings')} style={{ marginTop: 16, alignSelf: 'flex-start' }} />
+          </View>
+        ) : null}
+        <ContinueRow
+          entries={continueItems}
+          onPress={({ item, entry }) => {
+            if (item.kind === 'movie')
+              openPlayer(router, { request: movieStream(item), startAt: entry.position, history: { kind: 'movie', itemId: item.id, title: item.name, image: item.poster } });
+            else openItem(item);
           }}
-          onInfo={() => openItem(featured)}
         />
-      ) : (
-        <View style={{ height: 100 }} />
-      )}
-      {error ? <ErrorBox message={error} onRetry={() => refresh().catch(() => {})} /> : null}
-      <PosterRow
-        title="Weiter ansehen"
-        items={continueItems.map((c) => c.item)}
-        progressFor={(i) => continueItems.find((c) => c.item === i)?.progress}
-        onPress={openItem}
-      />
-      <LiveRow
-        title={liveChannels.length && favorites.size ? 'Deine Sender' : 'Jetzt live'}
-        channels={liveChannels}
-        onPress={(c) => playChannel(c, liveChannels)}
-        action="Alle anzeigen"
-        onAction={() => onNavigate('live')}
-      />
-      <PosterRow title="Beliebte Filme" badge="TOP" items={popularMovies} onPress={openItem} action="Alle anzeigen" onAction={() => onNavigate('movies')} />
-      <PosterRow title="Beliebte Serien" items={popularSeries} onPress={openItem} action="Alle anzeigen" onAction={() => onNavigate('series')} />
-      <PosterRow title="Neue Filme" badge="NEU" items={cat.movies.slice(0, 20)} onPress={openItem} action="Alle anzeigen" onAction={() => onNavigate('movies')} />
-      <PosterRow title="Neue Serien" items={cat.series.slice(0, 20)} onPress={openItem} action="Alle anzeigen" onAction={() => onNavigate('series')} />
-      {topMovieCats.map((c) => (
-        <PosterRow
-          key={c.id}
-          title={c.name}
-          items={(cat.byCategory.get(`movie:${c.id}`) ?? []).slice(0, 20) as Movie[]}
-          onPress={openItem}
-          action="Alle anzeigen"
-          onAction={() => router.push({ pathname: '/browse', params: { kind: 'movie', cat: c.id } })}
-        />
-      ))}
+        <PosterRow title="Filme" items={popular} onPress={openItem} action="Alle" onAction={() => onNavigate('movies')} />
+        <PosterRow title="Zuletzt hinzugefügt" items={recent} onPress={openItem} />
+        <PosterRow title="Serien" items={shows} onPress={openItem} action="Alle" onAction={() => onNavigate('series')} />
+        <LiveRow title="Live-TV-Sender" channels={channels} onPress={(c) => playChannel(c, channels)} action="Alle" onAction={() => onNavigate('live')} />
+        {favItems.length ? (
+          <PosterRow title="Meine Favoriten" items={favItems} onPress={openItem} />
+        ) : (
+          <RowFrame title="Meine Favoriten">
+            <View style={{ marginHorizontal: layout.padX, height: s(160), maxWidth: s(512), borderRadius: s(16), backgroundColor: colors.card, borderWidth: 1, borderColor: white(0.05), alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+              <Icon name="heart" size={s(24)} color={colors.primary} />
+              <Text style={[body(13.5), { color: colors.muted, textAlign: 'center', marginTop: 12 }]}>Markiere Filme, Serien oder Sender mit dem Herz, um sie hier zu sehen.</Text>
+            </View>
+          </RowFrame>
+        )}
+      </View>
     </ScrollView>
   );
 }

@@ -152,14 +152,14 @@ export default function SeriesScreen() {
 }
 
 const styles = StyleSheet.create({
-  noEps: { color: colors.textDim, fontSize: font.body, marginTop: 20 },
+  noEps: { color: colors.textDim, fontFamily: 'Manrope_400Regular', fontSize: font.body, marginTop: 20 },
   episode: { flexDirection: 'row', gap: 14, padding: 8, borderRadius: radius.md, borderWidth: 2, borderColor: 'transparent', backgroundColor: colors.surface },
   episodeFocused: { borderColor: colors.accent },
   epThumb: { width: s(140), height: s(80), borderRadius: radius.sm, overflow: 'hidden', backgroundColor: colors.surface2, alignItems: 'center', justifyContent: 'center' },
   epPlay: { width: s(34), height: s(34), borderRadius: s(17), backgroundColor: 'rgba(0,0,0,0.55)', alignItems: 'center', justifyContent: 'center' },
   epTrack: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 3, backgroundColor: 'rgba(255,255,255,0.25)' },
   epBar: { height: 3, backgroundColor: colors.accent },
-  epTitle: { color: colors.text, fontSize: font.body, fontWeight: '700' },
-  epMeta: { color: colors.textFaint, fontSize: font.small, marginTop: 2 },
-  epPlot: { color: colors.textDim, fontSize: font.small, marginTop: 4 },
+  epTitle: { color: colors.text, fontSize: font.body, fontFamily: 'Manrope_700Bold' },
+  epMeta: { color: colors.textFaint, fontFamily: 'Manrope_400Regular', fontSize: font.small, marginTop: 2 },
+  epPlot: { color: colors.textDim, fontFamily: 'Manrope_400Regular', fontSize: font.small, marginTop: 4 },
 });

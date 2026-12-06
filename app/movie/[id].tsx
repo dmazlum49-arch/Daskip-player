@@ -68,7 +68,7 @@ export default function MovieScreen() {
       </View>
       {versions.length > 1 ? (
         <View style={{ marginTop: 22 }}>
-          <Text style={{ color: colors.textDim, fontSize: font.small, marginBottom: 8 }}>Versionen</Text>
+          <Text style={{ color: colors.textDim, fontFamily: 'Manrope_400Regular', fontSize: font.small, marginBottom: 8 }}>Versionen</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {versions.map((v, i) => (
               <Chip key={v.id} label={`Version ${i + 1}${v.ext ? ` · ${v.ext.toUpperCase()}` : ''}`} selected={v.id === version.id} onPress={() => setVersion(v)} />
@@ -77,7 +77,7 @@ export default function MovieScreen() {
         </View>
       ) : null}
       {info?.cast ? (
-        <Text style={{ color: colors.textFaint, fontSize: font.small, marginTop: 18 }} numberOfLines={2}>
+        <Text style={{ color: colors.textFaint, fontFamily: 'Manrope_400Regular', fontSize: font.small, marginTop: 18 }} numberOfLines={2}>
           Mit: {info.cast}
         </Text>
       ) : null}

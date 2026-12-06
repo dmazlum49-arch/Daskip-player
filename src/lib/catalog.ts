@@ -6,6 +6,8 @@ export type PreparedCatalog = {
   live: LiveChannel[];
   movies: Movie[]; // deduplicated, newest first
   series: Series[]; // deduplicated, newest first
+  moviesByScore: Movie[]; // deduplicated, most popular first (web "Beliebt")
+  seriesByScore: Series[];
   categories: Record<Kind, Category[]>;
   byCategory: Map<string, (LiveChannel | Movie | Series)[]>;
   liveById: Map<string, LiveChannel>;
@@ -66,7 +68,8 @@ export function prepareCatalog(raw: Catalog): PreparedCatalog {
     ...series.map((item) => ({ key: dedupeKey(item.name), item })),
   ];
 
-  return { raw, live: raw.live, movies, series, categories, byCategory, liveById, movieById, seriesById, searchIndex };
+  const byScore = <T extends { score?: number }>(l: T[]) => [...l].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  return { raw, live: raw.live, movies, series, moviesByScore: byScore(movies), seriesByScore: byScore(series), categories, byCategory, liveById, movieById, seriesById, searchIndex };
 }
 
 export function search(cat: PreparedCatalog, query: string, limit = 60) {
