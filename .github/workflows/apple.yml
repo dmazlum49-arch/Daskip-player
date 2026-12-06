@@ -56,11 +56,14 @@ jobs:
             }
             fs.writeFileSync(p, JSON.stringify(j,null,2));"
 
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq expect
+
       # Gebaut wird in der Expo-Cloud (Mac-Server), danach automatisch an TestFlight geschickt.
+      # Interaktiver Modus (über expect), damit EAS beim ersten Mal Zertifikat und Profil anlegen darf.
       - name: iPhone / iPad
         if: inputs.target != 'appletv'
-        run: eas build --platform ios --profile production --non-interactive --no-wait --auto-submit
+        run: expect scripts/eas-build-interactive.exp production
 
       - name: Apple TV
         if: inputs.target != 'iphone'
-        run: eas build --platform ios --profile production-tv --non-interactive --no-wait --auto-submit
+        run: expect scripts/eas-build-interactive.exp production-tv
