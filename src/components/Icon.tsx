@@ -25,7 +25,14 @@ export type IconName =
   | 'down'
   | 'volume'
   | 'volumeOff'
-  | 'user';
+  | 'user'
+  | 'sparkle'
+  | 'flame'
+  | 'trophy'
+  | 'clock'
+  | 'eye'
+  | 'check'
+  | 'expand';
 
 type Props = { name: IconName; size?: number; color?: string; strokeWidth?: number };
 
@@ -56,6 +63,30 @@ export function Icon({ name, size = 22, color = '#fff', strokeWidth = 2 }: Props
             <Path {...p} d="m3 9 2.5-5 15 2.5L19 9M8 4.6l2 4.4M13.5 5.5l2 3.5" />
           </>
         );
+      case 'sparkle':
+        return <Path {...p} d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.7 1.8 1.8.7-1.8.7L19 21l-.7-1.8-1.8-.7 1.8-.7z" />;
+      case 'flame':
+        return <Path {...p} d="M12 21c-4 0-7-2.7-7-6.5 0-3.3 2.4-5.4 3.6-7.5.4 1.6 1.4 2.6 2.4 3C11 6.7 12.6 4.3 15 3c-.4 2.6.6 4.5 2 6.2 1.3 1.5 2 3 2 5.3 0 3.8-3 6.5-7 6.5z" />;
+      case 'trophy':
+        return <Path {...p} d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H4.5a3 3 0 0 0 3.5 4M16 6h3.5a3 3 0 0 1-3.5 4M12 13v4M8.5 20h7M9.5 17h5v3h-5z" />;
+      case 'clock':
+        return (
+          <>
+            <Circle {...p} cx={12} cy={12} r={9} />
+            <Path {...p} d="M12 7v5l3 2" />
+          </>
+        );
+      case 'eye':
+        return (
+          <>
+            <Path {...p} d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
+            <Circle {...p} cx={12} cy={12} r={3} />
+          </>
+        );
+      case 'check':
+        return <Path {...p} d="m5 12.5 4.5 4.5L19 7.5" />;
+      case 'expand':
+        return <Path {...p} d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />;
       case 'heart':
         return <Path {...p} d="M12 20s-7-4.4-9-9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c-2 4.6-9 9-9 9z" />;
       case 'heartFilled':

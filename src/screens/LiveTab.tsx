@@ -1,363 +1,416 @@
+// Live TV in the iPTVX layout: channel list on the left, running preview on the right,
+// "Jetzt auf Sendung" / "Demnächst" under the preview. Phones: preview on top, list below.
 import { FlashList } from '@shopify/flash-list';
-import { useRouter } from 'expo-router';
-import React, { useDeferredValue, useMemo, useRef, useState } from 'react';
-import { FlatList, StyleSheet, Text, TextInput, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useEventListener } from 'expo';
+import { useVideoPlayer, VideoView } from 'expo-video';
+import React, { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, FlatList, Platform, StyleSheet, Text, TextInput, TVFocusGuideView, useWindowDimensions, View } from 'react-native';
 import { Icon } from '../components/Icon';
-import { Button, ChannelLogo, ChannelRow, Chip, Empty, Focusable, IconButton, LiveCard, SectionHeader } from '../components/ui';
+import { ChannelLogo, Chip, Empty, epgProgress, Focusable, fmtTime, IconButton, ProgressBar, useEpgNow } from '../components/ui';
 import { dedupeKey } from '../lib/clean';
-import type { LiveChannel } from '../lib/types';
+import { USER_AGENT } from '../lib/http';
+import type { EpgEntry, LiveChannel } from '../lib/types';
 import { useI18n } from '../i18n';
 import { favKey, useApp } from '../state/AppContext';
 import { openPlayer } from '../state/player';
-import { body, colors, display, isTV, layout, primary, radius, s, white } from '../theme';
-import { BOTTOM_PAD } from './HomeTab';
-
-// Category groups, 1:1 from the web app (src/lib/liveGroups.js)
-const GROUPS = [
-  { key: 'sport', label: 'live.group.sport', match: /sport|fussball|fußball|football|soccer|tennis|nba|nfl|motorsport|formel|eurosport/i },
-  { key: 'news', label: 'live.group.news', match: /news|nachrichten|info|politik|wirtschaft|wetter/i },
-  { key: 'movies', label: 'live.group.movies', match: /film|kino|cinema|movie|vod/i },
-  { key: 'series', label: 'live.group.series', match: /serie|series/i },
-  { key: 'kids', label: 'live.group.kids', match: /kids|kinder|cartoon|animation|family|familie|junior/i },
-];
+import { black, body, colors, display, isTV, layout, primary, s, white } from '../theme';
 
 type Filter = { type: 'all' } | { type: 'fav' } | { type: 'recent' } | { type: 'cat'; id: string };
-type Order = 'nr' | 'az' | 'recent';
-const ORDER_LABEL: Record<Order, string> = { nr: 'Nr.', az: 'A–Z', recent: 'Zuletzt' };
 
-function LiveHeroCard({ ch, width, onPlay }: { ch: LiveChannel; width: number; onPlay: () => void }) {
-  const { favorites, toggleFavorite, catalog } = useApp();
-  const { t } = useI18n();
-  const fav = favorites.has(favKey(ch));
-  const cat = catalog?.categories.live.find((c) => c.id === ch.categoryId)?.name;
-  return (
-    <View style={[styles.heroCard, { width }]}>
-      <View style={styles.heroStripes} />
-      <View style={styles.heroLogo}>
-        <ChannelLogo ch={ch} size={s(isTV ? 128 : 96)} framed={false} />
-      </View>
-      <View style={styles.heroBody}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: colors.live }} />
-          <Text style={[body(10, 700), { color: white(0.55), letterSpacing: 1.4 }]}>LIVE</Text>
-        </View>
-        <Text style={[display(isTV ? 36 : 22, 700), { color: '#fff', marginTop: 10, letterSpacing: -0.4 }]} numberOfLines={2}>
-          {ch.name}
-        </Text>
-        <Text style={[body(12, 500), { color: white(0.45), marginTop: 6 }]} numberOfLines={1}>
-          {[cat, ch.quality && ch.quality !== 'SD' ? ch.quality : null].filter(Boolean).join(' · ')}
-        </Text>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 18 }}>
-          <Button label={t('live.watchNow')} icon="play" compact onPress={onPlay} />
-          <IconButton name={fav ? 'heartFilled' : 'heart'} active={fav} variant="filled" onPress={() => toggleFavorite(favKey(ch))} />
-        </View>
-      </View>
-    </View>
-  );
-}
+/** AVPlayer cannot open raw MPEG-TS: Xtream servers deliver the same live channel as HLS. */
+export const appleLiveUri = (uri: string) => (Platform.OS === 'ios' ? uri.replace(/\.ts(\?|$)/i, '.m3u8$1') : uri);
 
 export function LiveTab() {
-  const { catalog, favorites, history, liveStream } = useApp();
+  const { catalog, favorites, history, liveStream, toggleFavorite } = useApp();
   const cat = catalog!;
   const router = useRouter();
   const { t, fmt } = useI18n();
-  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const [group, setGroup] = useState<string | null>(null);
+  const wide = isTV || width >= 900;
   const [filter, setFilter] = useState<Filter>({ type: 'all' });
-  const [quality, setQuality] = useState<{ hd: boolean; uhd: boolean }>({ hd: false, uhd: false });
-  const [order, setOrder] = useState<Order>('nr');
-  const [grid, setGrid] = useState(false);
   const [query, setQuery] = useState('');
-  const [heroIndex, setHeroIndex] = useState(0);
   const q = useDeferredValue(query);
-  const listRef = useRef<any>(null);
 
   const recentIds = useMemo(() => history.filter((h) => h.kind === 'live').map((h) => h.itemId), [history]);
 
-  const heroChannels = useMemo(() => {
-    const recent = recentIds.map((id) => cat.liveById.get(id)).filter(Boolean) as LiveChannel[];
-    const rest = cat.live.slice(0, 20).filter((c) => !recentIds.includes(c.id));
-    return [...recent, ...rest].slice(0, 7);
-  }, [cat, recentIds]);
-
-  const groups = useMemo(() => {
-    const names = cat.categories.live.map((c) => c.id);
-    return GROUPS.map((g) => {
-      const cats = new Set(names.filter((n) => g.match.test(n)));
-      let count = 0;
-      if (cats.size) for (const c of cat.live) if (cats.has(c.categoryId)) count++;
-      return { ...g, cats, count };
-    }).filter((g) => g.cats.size > 0);
-  }, [cat]);
-  const activeGroup = groups.find((g) => g.key === group);
-
-  const base = useMemo(() => (activeGroup ? cat.live.filter((c) => activeGroup.cats.has(c.categoryId)) : cat.live), [cat, activeGroup]);
-
-  const nowLive = useMemo(() => base.slice(0, 18), [base]);
-
   const channels = useMemo(() => {
     let list: LiveChannel[];
-    if (filter.type === 'fav') list = base.filter((c) => favorites.has(favKey(c)));
-    else if (filter.type === 'recent') list = recentIds.map((id) => cat.liveById.get(id)).filter((c): c is LiveChannel => !!c && base.includes(c));
-    else if (filter.type === 'cat') list = base.filter((c) => c.categoryId === filter.id);
-    else list = base;
-    if (quality.hd || quality.uhd) list = list.filter((c) => (quality.hd && (c.quality === 'HD' || c.quality === 'FHD')) || (quality.uhd && c.quality === '4K'));
+    if (filter.type === 'fav') list = cat.live.filter((c) => favorites.has(favKey(c)));
+    else if (filter.type === 'recent') list = recentIds.map((id) => cat.liveById.get(id)).filter((c): c is LiveChannel => !!c);
+    else if (filter.type === 'cat') list = cat.live.filter((c) => c.categoryId === filter.id);
+    else list = cat.live;
     const term = dedupeKey(q);
-    if (term.length >= 2) list = list.filter((c) => dedupeKey(c.name).includes(term) || dedupeKey(c.categoryId).includes(term));
-    if (order === 'az') list = [...list].sort((a, b) => a.name.localeCompare(b.name, 'de'));
-    else if (order === 'recent') {
-      const rank = new Map(recentIds.map((id, i) => [id, i]));
-      list = [...list].sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9));
-    }
+    if (term.length >= 2) list = list.filter((c) => dedupeKey(c.name).includes(term));
     return list;
-  }, [base, filter, favorites, recentIds, cat, quality, q, order]);
+  }, [cat, filter, favorites, recentIds, q]);
 
-  const catChips = useMemo(() => {
+  const chips = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const c of base) counts.set(c.categoryId, (counts.get(c.categoryId) ?? 0) + 1);
-    return cat.categories.live
-      .filter((c) => counts.has(c.id))
-      .map((c) => ({ id: c.id, name: c.name, count: counts.get(c.id)! }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'de'));
-  }, [cat, base]);
+    for (const c of cat.live) counts.set(c.categoryId, (counts.get(c.categoryId) ?? 0) + 1);
+    const favCount = cat.live.reduce((n, c) => n + (favorites.has(favKey(c)) ? 1 : 0), 0);
+    return [
+      { key: 'all', label: t('common.all'), count: cat.live.length, f: { type: 'all' } as Filter },
+      { key: 'fav', label: t('nav.favorites'), count: favCount, f: { type: 'fav' } as Filter },
+      { key: 'recent', label: t('live.recent'), count: recentIds.length, f: { type: 'recent' } as Filter },
+      ...cat.categories.live.filter((c) => counts.has(c.id)).map((c) => ({ key: `c:${c.id}`, label: c.name, count: counts.get(c.id)!, f: { type: 'cat', id: c.id } as Filter })),
+    ];
+  }, [cat, favorites, recentIds, t]);
+  const isSel = (f: Filter) => f.type === filter.type && (f.type !== 'cat' || (filter.type === 'cat' && filter.id === f.id));
 
-  const play = (c: LiveChannel, list: LiveChannel[] = channels) =>
+  // channel in the preview (initial: last watched, else the first one)
+  const [preview, setPreview] = useState<LiveChannel | undefined>(() => (recentIds[0] ? cat.liveById.get(recentIds[0]) : undefined) ?? cat.live[0]);
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (focusTimer.current) clearTimeout(focusTimer.current);
+  }, []);
+
+  const play = (c: LiveChannel) =>
     openPlayer(router, {
       request: liveStream(c),
-      channels: list,
-      channelIndex: Math.max(0, list.indexOf(c)),
+      channels,
+      channelIndex: Math.max(0, channels.indexOf(c)),
       history: { kind: 'live', itemId: c.id, title: c.name, image: c.logo },
     });
 
-  const heroW = width - layout.padX * 2;
-  const onHeroScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => setHeroIndex(Math.round(e.nativeEvent.contentOffset.x / (heroW + 12)));
-  const isSel = (f: Filter) => f.type === filter.type && (f.type !== 'cat' || (filter.type === 'cat' && filter.id === f.id));
-  const gridCols = Math.max(1, Math.floor((width - layout.padX * 2 + 16) / (layout.liveCardW + 16)));
-  const gridRows = useMemo(() => {
-    if (!grid) return [];
-    const out: LiveChannel[][] = [];
-    for (let i = 0; i < channels.length; i += gridCols) out.push(channels.slice(i, i + gridCols));
-    return out;
-  }, [grid, channels, gridCols]);
+  const onFocusChannel = (c: LiveChannel) => {
+    if (focusTimer.current) clearTimeout(focusTimer.current);
+    focusTimer.current = setTimeout(() => setPreview(c), 550);
+  };
+  // phones: first tap shows the channel in the preview, second tap opens fullscreen
+  const onPressChannel = (c: LiveChannel) => {
+    if (isTV || preview?.id === c.id) play(c);
+    else setPreview(c);
+  };
 
-  const header = (
-    <View style={{ paddingTop: isTV ? s(8) : insets.top + 64 }}>
-      {heroChannels.length ? (
-        <>
-          <FlatList
-            horizontal
-            data={heroChannels}
-            keyExtractor={(c) => c.id}
-            showsHorizontalScrollIndicator={false}
-            snapToInterval={heroW + 12}
-            decelerationRate="fast"
-            onMomentumScrollEnd={onHeroScroll}
-            contentContainerStyle={{ paddingHorizontal: layout.padX, gap: 12 }}
-            renderItem={({ item }) => <LiveHeroCard ch={item} width={heroW} onPlay={() => play(item, heroChannels)} />}
-          />
-          <View style={styles.dots}>
-            {heroChannels.map((c, i) => (
-              <View key={c.id} style={[styles.dot, i === heroIndex && styles.dotActive]} />
-            ))}
-          </View>
-        </>
-      ) : null}
-
-      {groups.length ? (
-        <FlatList
-          horizontal
-          data={[{ key: null as string | null, label: t('common.all'), count: cat.live.length }, ...groups.map((g) => ({ key: g.key as string | null, label: t(g.label), count: g.count }))]}
-          keyExtractor={(g) => g.key ?? '__all'}
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: layout.padX, gap: 8, paddingVertical: 16 }}
-          renderItem={({ item }) => (
-            <Chip
-              label={item.label}
-              count={item.count}
-              selected={group === item.key}
-              onPress={() => {
-                setGroup(item.key);
-                setFilter({ type: 'all' });
-              }}
-            />
-          )}
-        />
-      ) : (
-        <View style={{ height: 16 }} />
-      )}
-
-      <SectionHeader title={t('live.now')} action={t('live.showAll')} onAction={() => listRef.current?.scrollToIndex?.({ index: 0, animated: true })} />
-      <FlatList
-        horizontal
-        data={nowLive}
-        keyExtractor={(c) => c.id}
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: layout.padX, gap: layout.rowGap, paddingBottom: 16 }}
-        renderItem={({ item }) => <NowTile ch={item} onPress={() => play(item, nowLive)} />}
-        initialNumToRender={6}
-      />
-
-      <View style={styles.listHead}>
-        <Text style={[display(isTV ? 22 : 20, 600), { color: '#fff' }]}>
-          {t('live.senderList')} <Text style={{ color: white(0.3) }}>({fmt(channels.length)})</Text>
-        </Text>
-        <View style={{ flexDirection: 'row', gap: 6 }}>
-          <IconButton name="list" active={!grid} variant="filled" onPress={() => setGrid(false)} />
-          <IconButton name="grid" active={grid} variant="filled" onPress={() => setGrid(true)} />
-        </View>
-      </View>
-      <View style={styles.searchRow}>
-        <View style={styles.search}>
-          <Icon name="search" size={s(16)} color={white(0.4)} />
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder={`${t('live.searchPlaceholder')} …`}
-            placeholderTextColor={white(0.3)}
-            style={[body(14), styles.searchInput]}
-            autoCorrect={false}
-            autoCapitalize="none"
-            returnKeyType="search"
-          />
-          {query ? <IconButton name="close" size={14} onPress={() => setQuery('')} /> : null}
-        </View>
-        <IconButton name="sort" variant="filled" onPress={() => setOrder((o) => (o === 'nr' ? 'az' : o === 'az' ? 'recent' : 'nr'))} accessibilityLabel={`Reihenfolge: ${ORDER_LABEL[order]}`} />
-      </View>
-      <FlatList
-        horizontal
-        data={[
-          { key: 'all', label: t('common.all'), count: base.length, f: { type: 'all' } as Filter },
-          { key: 'fav', label: t('nav.favorites'), count: base.filter((c) => favorites.has(favKey(c))).length, f: { type: 'fav' } as Filter },
-          { key: 'recent', label: t('live.recent'), count: recentIds.length, f: { type: 'recent' } as Filter },
-        ]}
-        keyExtractor={(c) => c.key}
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: layout.padX, gap: 8, paddingTop: 12 }}
-        renderItem={({ item }) => <Chip label={item.label} count={item.count} selected={isSel(item.f)} onPress={() => setFilter(item.f)} />}
-        ListFooterComponent={
-          <View style={{ flexDirection: 'row', gap: 8, marginLeft: 8 }}>
-            <Chip label="HD" selected={quality.hd} onPress={() => setQuality((v) => ({ ...v, hd: !v.hd }))} />
-            <Chip label="4K" selected={quality.uhd} onPress={() => setQuality((v) => ({ ...v, uhd: !v.uhd }))} />
-            <Chip label={ORDER_LABEL[order]} icon="sort" onPress={() => setOrder((o) => (o === 'nr' ? 'az' : o === 'az' ? 'recent' : 'nr'))} />
-          </View>
-        }
-      />
-      <FlatList
-        horizontal
-        data={catChips}
-        keyExtractor={(c) => c.id}
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: layout.padX, gap: 8, paddingVertical: 12 }}
-        renderItem={({ item }) => <Chip label={item.name} count={item.count} selected={isSel({ type: 'cat', id: item.id })} onPress={() => setFilter({ type: 'cat', id: item.id })} />}
-        initialNumToRender={10}
-      />
-    </View>
-  );
-
-  const empty = (
-    <Empty
-      icon="tv"
-      title={filter.type === 'fav' ? t('fav.title') : t('live.none')}
-      text={filter.type === 'fav' ? 'Tippe auf das Herz neben einem Sender, um ihn hier zu speichern.' : undefined}
-      action="Filter zurücksetzen"
-      onAction={() => {
-        setFilter({ type: 'all' });
-        setGroup(null);
-        setQuality({ hd: false, uhd: false });
-        setQuery('');
-      }}
+  const chipRow = (
+    <FlatList
+      horizontal
+      data={chips}
+      keyExtractor={(c) => c.key}
+      showsHorizontalScrollIndicator={false}
+      style={{ flexGrow: 0 }}
+      contentContainerStyle={{ gap: 8, paddingVertical: 10, paddingHorizontal: wide ? 0 : layout.padX }}
+      renderItem={({ item }) => <Chip label={item.label} count={item.count} selected={isSel(item.f)} onPress={() => setFilter(item.f)} />}
+      initialNumToRender={10}
     />
   );
 
-  if (grid) {
-    return (
-      <FlashList
-        ref={listRef}
-        data={gridRows}
-        keyExtractor={(r, i) => `${r[0]?.id}-${i}`}
-        ListHeaderComponent={header}
-        ListEmptyComponent={empty}
-        contentContainerStyle={{ paddingBottom: BOTTOM_PAD }}
-        renderItem={({ item: row }) => (
-          <View style={{ flexDirection: 'row', gap: 16, paddingHorizontal: layout.padX, marginBottom: 16 }}>
-            {row.map((c) => (
-              <LiveCard key={c.id} ch={c} onPress={() => play(c)} />
-            ))}
-          </View>
-        )}
+  const list = (
+    <FlashList
+      data={channels}
+      keyExtractor={(c) => c.id}
+      extraData={preview?.id}
+      renderItem={({ item }) => (
+        <ChannelCard
+          ch={item}
+          active={item.id === preview?.id}
+          fav={favorites.has(favKey(item))}
+          onPress={() => onPressChannel(item)}
+          onLongPress={() => toggleFavorite(favKey(item))}
+          onFocus={() => onFocusChannel(item)}
+        />
+      )}
+      ItemSeparatorComponent={() => <View style={{ height: s(isTV ? 12 : 8) }} />}
+      contentContainerStyle={{ paddingBottom: s(40), paddingHorizontal: wide ? 4 : layout.padX, paddingTop: 4 }}
+      ListEmptyComponent={<Empty icon="tv" title={filter.type === 'fav' ? t('fav.title') : t('live.none')} />}
+    />
+  );
+
+  const search = (
+    <View style={[styles.search, !wide && { marginHorizontal: layout.padX }]}>
+      <Icon name="search" size={s(16)} color={white(0.4)} />
+      <TextInput
+        value={query}
+        onChangeText={setQuery}
+        placeholder={`${t('live.searchPlaceholder')} · ${fmt(channels.length)}`}
+        placeholderTextColor={white(0.35)}
+        style={[body(14), styles.searchInput]}
+        autoCorrect={false}
+        autoCapitalize="none"
+        returnKeyType="search"
       />
+      {query ? <IconButton name="close" size={14} onPress={() => setQuery('')} /> : null}
+    </View>
+  );
+
+  if (wide) {
+    return (
+      <View style={styles.wideRoot}>
+        <FocusGroup style={styles.leftCol}>
+          {!isTV ? search : null}
+          {chipRow}
+          <View style={{ flex: 1 }}>{list}</View>
+        </FocusGroup>
+        <View style={styles.rightCol}>
+          <LivePreview ch={preview} onOpen={() => preview && play(preview)} />
+          <NowNext ch={preview} />
+        </View>
+      </View>
     );
   }
 
   return (
-    <FlashList
-      ref={listRef}
-      data={channels}
-      keyExtractor={(c) => c.id}
-      ListHeaderComponent={header}
-      ListEmptyComponent={empty}
-      renderItem={({ item, index }) => <ChannelRow ch={item} index={order === 'nr' && filter.type === 'all' && !q ? index : undefined} onPress={() => play(item)} />}
-      contentContainerStyle={{ paddingBottom: BOTTOM_PAD }}
-      ItemSeparatorComponent={() => <View style={{ height: 4 }} />}
-    />
+    <View style={{ flex: 1 }}>
+      <View style={{ paddingHorizontal: layout.padX }}>
+        <LivePreview ch={preview} onOpen={() => preview && play(preview)} />
+        <NowNext ch={preview} compact />
+      </View>
+      <View style={{ height: 10 }} />
+      {search}
+      {chipRow}
+      <View style={{ flex: 1 }}>{list}</View>
+    </View>
   );
 }
 
-function NowTile({ ch, onPress }: { ch: LiveChannel; onPress: () => void }) {
-  const { catalog } = useApp();
-  const cat = catalog?.categories.live.find((c) => c.id === ch.categoryId)?.name ?? '';
-  const w = s(isTV ? 208 : 168);
+function FocusGroup({ style, children }: { style?: any; children: React.ReactNode }) {
+  if (isTV && TVFocusGuideView) {
+    return (
+      <TVFocusGuideView autoFocus style={style}>
+        {children}
+      </TVFocusGuideView>
+    );
+  }
+  return <View style={style}>{children}</View>;
+}
+
+// ---------- channel card ----------
+
+const ChannelCard = memo(function ChannelCard({
+  ch,
+  active,
+  fav,
+  onPress,
+  onLongPress,
+  onFocus,
+}: {
+  ch: LiveChannel;
+  active: boolean;
+  fav: boolean;
+  onPress: () => void;
+  onLongPress: () => void;
+  onFocus: () => void;
+}) {
+  const { t } = useI18n();
+  const epg = useEpgNow(ch);
+  const prog = epgProgress(epg.now);
   return (
-    <Focusable onPress={onPress} style={{ width: w }} liftOnFocus>
-      {(focused) => (
-        <>
-          <View style={[styles.nowTile, { width: w, height: w / 1.6 }, focused && { borderColor: primary(0.45), borderWidth: 2 }]}>
-            <View style={{ position: 'absolute', top: 10, left: 10, width: 6, height: 6, borderRadius: 3, backgroundColor: colors.live }} />
-            <ChannelLogo ch={ch} size={s(48)} framed={false} />
-          </View>
-          <Text style={[body(12.5, 600), { color: '#fff', marginTop: 8 }]} numberOfLines={1}>
+    <Focusable onPress={onPress} onLongPress={onLongPress} onFocus={onFocus} style={[styles.card, active && styles.cardActive]} focusedStyle={styles.cardFocused}>
+      <View style={styles.logoBox}>
+        <ChannelLogo ch={ch} size={s(isTV ? 64 : 46)} framed={false} />
+      </View>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Text style={[display(isTV ? 17 : 14, 700), { color: '#fff', flexShrink: 1 }]} numberOfLines={1}>
             {ch.name}
           </Text>
-          <Text style={[body(10.5), { color: white(0.35) }]} numberOfLines={1}>
-            {cat}
+          {fav ? <Icon name="heartFilled" size={s(12)} color={colors.live} /> : null}
+        </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: s(5) }}>
+          <View style={styles.qBadge}>
+            <Text style={[body(isTV ? 9.5 : 8.5, 800), { color: white(0.7) }]}>{ch.quality ?? 'SD'}</Text>
+          </View>
+          <Text style={[body(isTV ? 13 : 11.5, 600), { color: white(0.8), flexShrink: 1 }]} numberOfLines={1}>
+            {epg.now?.title ?? (epg.loaded ? t('live.noEpg') : '…')}
           </Text>
-        </>
-      )}
+        </View>
+        {epg.now ? (
+          <>
+            <Text style={[body(isTV ? 12 : 10.5, 600), { color: white(0.55), marginTop: s(3) }]}>
+              {fmtTime(epg.now.start)} – {fmtTime(epg.now.end)}
+            </Text>
+            {prog !== undefined ? <ProgressBar value={prog} height={3} style={{ marginTop: s(6) }} /> : null}
+          </>
+        ) : null}
+      </View>
+    </Focusable>
+  );
+});
+
+// ---------- preview ----------
+
+function LivePreview({ ch, onOpen }: { ch?: LiveChannel; onOpen: () => void }) {
+  const { liveStream } = useApp();
+  const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const active = useRef(true);
+  const player = useVideoPlayer(null, (p) => {
+    p.muted = false;
+    p.loop = false;
+  });
+
+  const load = useCallback(() => {
+    if (!ch) return;
+    const uri = appleLiveUri(liveStream(ch).uri);
+    if (!uri) return setState('error');
+    setState('loading');
+    player
+      .replaceAsync({ uri, headers: { 'User-Agent': USER_AGENT }, contentType: /\.m3u8(\?|$)/i.test(uri) ? 'hls' : 'auto' })
+      .then(() => active.current && player.play())
+      .catch(() => setState('error'));
+  }, [ch, liveStream, player]);
+
+  useEffect(load, [load]);
+
+  // stop the preview while the fullscreen player (or another screen) is on top
+  useFocusEffect(
+    useCallback(() => {
+      active.current = true;
+      if (ch) player.play();
+      return () => {
+        active.current = false;
+        player.pause();
+      };
+    }, [player, ch])
+  );
+
+  useEventListener(player, 'statusChange', ({ status }) => {
+    if (status === 'readyToPlay') setState('ready');
+    else if (status === 'error') setState('error');
+  });
+
+  return (
+    <Focusable onPress={onOpen} style={styles.preview} focusedStyle={styles.cardFocused} accessibilityLabel={ch?.name}>
+      <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit="cover" allowsPictureInPicture={false} />
+      {state !== 'ready' && ch ? (
+        <View style={[StyleSheet.absoluteFill, styles.previewCover]}>
+          <ChannelLogo ch={ch} size={s(isTV ? 110 : 70)} framed={false} />
+          {state === 'loading' ? <ActivityIndicator color={colors.primary} style={{ marginTop: 16 }} /> : null}
+        </View>
+      ) : null}
+      <View style={styles.badges}>
+        <View style={[styles.badge, { backgroundColor: colors.live }]}>
+          <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#fff' }} />
+          <Text style={[body(isTV ? 12 : 10, 800), { color: '#fff' }]}>LIVE</Text>
+        </View>
+        {ch?.quality && ch.quality !== 'SD' ? (
+          <View style={styles.badge}>
+            <Text style={[body(isTV ? 12 : 10, 800), { color: '#fff' }]}>{ch.quality}</Text>
+          </View>
+        ) : null}
+      </View>
+      <View style={styles.expand}>
+        <Icon name="expand" size={s(isTV ? 18 : 14)} color="#fff" />
+      </View>
     </Focusable>
   );
 }
 
+// ---------- now / next ----------
+
+function NowNext({ ch, compact }: { ch?: LiveChannel; compact?: boolean }) {
+  const { t } = useI18n();
+  const epg = useEpgNow(ch, !!ch);
+  const upcoming: EpgEntry[] = useMemo(() => {
+    const now = Date.now();
+    return (epg.list ?? []).filter((e) => e.start > now).slice(0, compact ? 1 : 4);
+  }, [epg.list, compact]);
+  const prog = epgProgress(epg.now);
+
+  if (compact) {
+    return (
+      <View style={styles.compactInfo}>
+        <Text style={[display(15, 700), { color: '#fff' }]} numberOfLines={1}>
+          {ch?.name}
+        </Text>
+        <Text style={[body(12.5, 600), { color: white(0.8), marginTop: 2 }]} numberOfLines={1}>
+          {epg.now ? `${fmtTime(epg.now.start)} – ${fmtTime(epg.now.end)}  ${epg.now.title}` : epg.loaded ? t('live.noEpg') : '…'}
+        </Text>
+        {prog !== undefined ? <ProgressBar value={prog} height={3} style={{ marginTop: 6 }} /> : null}
+        {upcoming[0] ? (
+          <Text style={[body(11.5, 500), { color: white(0.5), marginTop: 4 }]} numberOfLines={1}>
+            {t('live.upcoming')}: {fmtTime(upcoming[0].start)} {upcoming[0].title}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.panels}>
+      <View style={[styles.panel, { flex: 1.15 }]}>
+        <PanelTitle label={t('live.onAir')} />
+        {epg.now ? (
+          <>
+            <Text style={[display(isTV ? 24 : 18, 700), { color: '#fff', marginTop: s(10) }]} numberOfLines={2}>
+              {epg.now.title}
+            </Text>
+            <Text style={[body(isTV ? 13 : 12, 600), { color: white(0.6), marginTop: s(6) }]}>
+              {fmtTime(epg.now.start)} – {fmtTime(epg.now.end)}
+            </Text>
+            {prog !== undefined ? <ProgressBar value={prog} height={4} style={{ marginTop: s(10) }} /> : null}
+            {epg.now.description ? (
+              <Text style={[body(isTV ? 13.5 : 12, 500), { color: white(0.75), marginTop: s(12), lineHeight: s(isTV ? 20 : 17) }]} numberOfLines={5}>
+                {epg.now.description}
+              </Text>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <Text style={[display(isTV ? 24 : 18, 700), { color: '#fff', marginTop: s(10) }]}>{epg.loaded || !ch ? t('live.noEpg') : '…'}</Text>
+            {epg.loaded ? <Text style={[body(isTV ? 12.5 : 11.5), { color: white(0.6), marginTop: s(6) }]}>{t('live.noEpgText')}</Text> : null}
+          </>
+        )}
+      </View>
+      <View style={[styles.panel, { flex: 1 }]}>
+        <PanelTitle label={t('live.upcoming')} />
+        {upcoming.length ? (
+          upcoming.map((e) => (
+            <View key={`${e.start}`} style={styles.nextRow}>
+              <Text style={[body(isTV ? 13 : 12, 700), { color: colors.primary, width: s(isTV ? 64 : 50) }]}>{fmtTime(e.start)}</Text>
+              <Text style={[body(isTV ? 14 : 12.5, 600), { color: '#fff', flex: 1 }]} numberOfLines={1}>
+                {e.title}
+              </Text>
+            </View>
+          ))
+        ) : (
+          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: s(12) }}>
+            <Icon name="tv" size={s(isTV ? 40 : 28)} color={white(0.5)} />
+            <Text style={[display(isTV ? 18 : 14, 700), { color: '#fff', marginTop: s(10) }]}>{epg.loaded || !ch ? t('live.noEpg') : '…'}</Text>
+            <Text style={[body(isTV ? 12 : 11), { color: white(0.55), marginTop: 4, textAlign: 'center' }]}>{t('live.noUpcoming')}</Text>
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
+function PanelTitle({ label }: { label: string }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+      <View style={{ width: 3, height: s(18), borderRadius: 2, backgroundColor: colors.live }} />
+      <Text style={[body(isTV ? 13 : 11.5, 800), { color: '#fff', letterSpacing: 1.2 }]}>{label.toUpperCase()}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  heroCard: {
-    height: s(isTV ? 340 : 300),
-    borderRadius: s(20),
-    overflow: 'hidden',
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: white(0.06),
-  },
-  heroStripes: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: primary(0.04) },
-  heroLogo: { position: 'absolute', right: s(24), top: s(24), alignItems: 'center', justifyContent: 'center' },
-  heroBody: { position: 'absolute', left: s(22), bottom: s(22), right: s(22), maxWidth: '78%' },
-  dots: { flexDirection: 'row', justifyContent: 'center', gap: 6, marginTop: 12 },
-  dot: { width: 4, height: 4, borderRadius: 2, backgroundColor: white(0.2) },
-  dotActive: { width: 12, backgroundColor: white(0.7) },
-  nowTile: { borderRadius: s(16), backgroundColor: colors.card, borderWidth: 1, borderColor: white(0.05), alignItems: 'center', justifyContent: 'center' },
-  listHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: layout.padX, marginTop: 20 },
-  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: layout.padX, marginTop: 14 },
-  search: {
-    flex: 1,
+  wideRoot: { flex: 1, flexDirection: 'row', paddingHorizontal: layout.padX, gap: s(isTV ? 28 : 20), paddingTop: s(6) },
+  leftCol: { width: isTV ? s(470) : 380 },
+  rightCol: { flex: 1, paddingTop: s(10), paddingBottom: s(24) },
+  card: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    height: s(46),
-    borderRadius: radius.md,
-    backgroundColor: white(0.04),
-    borderWidth: 1,
-    borderColor: white(0.1),
-    paddingLeft: 14,
+    gap: s(isTV ? 16 : 12),
+    padding: s(isTV ? 14 : 10),
+    borderRadius: s(isTV ? 16 : 14),
+    backgroundColor: white(0.06),
+    borderWidth: isTV ? 3 : 1.5,
+    borderColor: 'transparent',
   },
+  cardActive: { borderColor: primary(0.7), backgroundColor: primary(0.1) },
+  cardFocused: { borderColor: '#fff', backgroundColor: white(0.14) },
+  logoBox: { width: s(isTV ? 92 : 64), height: s(isTV ? 80 : 56), borderRadius: s(12), backgroundColor: primary(0.14), alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  qBadge: { paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4, borderWidth: 1, borderColor: white(0.3) },
+  preview: { width: '100%', aspectRatio: 16 / 9, borderRadius: s(isTV ? 18 : 14), overflow: 'hidden', backgroundColor: '#000', borderWidth: isTV ? 3 : 0, borderColor: 'transparent' },
+  previewCover: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.card },
+  badges: { position: 'absolute', top: s(isTV ? 16 : 10), left: s(isTV ? 16 : 10), flexDirection: 'row', gap: 8 },
+  badge: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: s(isTV ? 12 : 8), paddingVertical: s(isTV ? 6 : 4), borderRadius: s(8), backgroundColor: black(0.6) },
+  expand: { position: 'absolute', right: s(isTV ? 16 : 10), bottom: s(isTV ? 16 : 10), padding: 8, borderRadius: 999, backgroundColor: black(0.55) },
+  panels: { flex: 1, flexDirection: 'row', gap: s(isTV ? 20 : 14), marginTop: s(isTV ? 20 : 14) },
+  panel: { borderRadius: s(isTV ? 18 : 14), backgroundColor: white(0.06), padding: s(isTV ? 22 : 16) },
+  nextRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: s(14) },
+  compactInfo: { marginTop: 10 },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 42, borderRadius: 14, backgroundColor: white(0.06), borderWidth: 1, borderColor: white(0.1), paddingLeft: 14, marginTop: 6 },
   searchInput: { flex: 1, color: '#fff', height: '100%' },
 });

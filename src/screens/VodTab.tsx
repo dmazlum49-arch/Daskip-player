@@ -3,7 +3,8 @@ import { useRouter } from 'expo-router';
 import React, { useDeferredValue, useMemo, useState } from 'react';
 import { FlatList, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { Icon } from '../components/Icon';
-import { Button, Chip, Empty, Hero, IconButton, PosterCard, TrendRow } from '../components/ui';
+import { SpotlightRow } from '../components/Spotlight';
+import { Button, Chip, Empty, IconButton, PosterCard } from '../components/ui';
 import { dedupeKey } from '../lib/clean';
 import type { Movie, Series } from '../lib/types';
 import { useI18n } from '../i18n';
@@ -50,9 +51,9 @@ export function VodTab({ kind, initialCategory }: { kind: 'movie' | 'series'; in
   const label = kind === 'movie' ? t('movies.title') : t('series.title');
 
   // Spotlight: the 30 newest titles with an image, top 5 by score. Trend: next best 10, different titles.
-  const { spotlight, trend } = useMemo(() => {
+  const { spotlight: recentRow, trend, topRow } = useMemo(() => {
     const withImg = newest.filter((x) => x.backdrop || x.poster);
-    const spot = byScore(withImg.slice(0, 30)).slice(0, 5);
+    const spot = byScore(withImg.slice(0, 30)).slice(0, 20);
     const used = new Set(spot.map((x) => dedupeKey(x.name)));
     const yearMin = new Date().getFullYear() - 5;
     const pool = popular.slice(0, 400).filter((x) => x.poster);
@@ -63,9 +64,9 @@ export function VodTab({ kind, initialCategory }: { kind: 'movie' | 'series'; in
       if (used.has(k)) continue;
       used.add(k);
       t.push(x);
-      if (t.length >= 10) break;
+      if (t.length >= 20) break;
     }
-    return { spotlight: spot, trend: t };
+    return { spotlight: spot, trend: t, topRow: popular.filter((x) => x.poster && !used.has(dedupeKey(x.name))).slice(0, 20) };
   }, [newest, popular]);
 
   const items = useMemo(() => {
@@ -94,19 +95,9 @@ export function VodTab({ kind, initialCategory }: { kind: 'movie' | 'series'; in
 
   const header = (
     <View>
-      <Hero
-        items={spotlight.map((f) => ({ key: favKey(f), image: f.backdrop || f.poster, title: f.name, year: f.year }))}
-        onPlay={(i) => {
-          const f = spotlight[i];
-          if (!f) return;
-          if (f.kind === 'movie') openPlayer(router, { request: movieStream(f), history: { kind: 'movie', itemId: f.id, title: f.name, image: f.poster } });
-          else open(f);
-        }}
-        onInfo={(i) => spotlight[i] && open(spotlight[i])}
-      />
-      <View style={{ marginTop: spotlight.length ? -s(40) : 0 }}>
-        <TrendRow items={trend} onPress={open} />
-      </View>
+      <SpotlightRow title={t('row.recent')} items={recentRow} onPress={open} tag={{ label: t('row.recent'), icon: 'sparkle' }} />
+      <SpotlightRow title={t('row.trend')} items={trend} onPress={open} tag={{ label: t('row.trend'), icon: 'flame' }} />
+      <SpotlightRow title={t('row.top')} items={topRow} onPress={open} tag={{ label: t('row.awarded'), icon: 'trophy' }} />
 
       <View style={{ paddingHorizontal: layout.padX, marginTop: s(28) }}>
         <Text style={[display(isTV ? 36 : 28, 700), { color: '#fff', letterSpacing: -0.6 }]}>{catName ?? label}</Text>

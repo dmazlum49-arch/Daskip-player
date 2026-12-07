@@ -3,14 +3,15 @@ import React, { useMemo } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import type { TabKey } from '../../app/index';
 import { Icon } from '../components/Icon';
-import { Button, ContinueRow, ErrorBox, Hero, LiveRow, PosterRow, RowFrame } from '../components/ui';
+import { ContinueSpotlight, SpotlightRow } from '../components/Spotlight';
+import { Button, ErrorBox, LiveRow } from '../components/ui';
 import type { HistoryEntry, LiveChannel, Movie, Series } from '../lib/types';
 import { useI18n } from '../i18n';
 import { favKey, useApp } from '../state/AppContext';
 import { openPlayer } from '../state/player';
 import { body, colors, display, isTV, layout, s, white } from '../theme';
 
-export const BOTTOM_PAD = isTV ? 60 : 130;
+export const BOTTOM_PAD = isTV ? 60 : 40;
 
 export const byScore = <T extends { score?: number }>(list: T[]) => [...list].sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
 
@@ -25,17 +26,30 @@ export function HomeTab({ onNavigate, grabFocus = false }: { onNavigate: (t: Tab
   const { t } = useI18n();
   const cat = catalog!;
 
-  const { featured, popular, recent, shows } = useMemo(() => {
+  const { featured, popular, recent, shows, trend } = useMemo(() => {
     // limit the pools so sorting stays fast on 250,000 titles
     const top = [...cat.moviesByScore.slice(0, 60), ...cat.seriesByScore.slice(0, 60)] as (Movie | Series)[];
     const recent40 = ([...cat.movies.slice(0, 40), ...cat.series.slice(0, 40)] as (Movie | Series)[])
       .sort((a, b) => (b.added ?? 0) - (a.added ?? 0))
       .slice(0, 40);
+    // every row starts with a different title
+    const lead = new Set<string>();
+    const fresh = <T extends Movie | Series>(l: T[]) => {
+      const i = l.findIndex((x) => !lead.has(favKey(x)));
+      const out = i > 0 ? [...l.slice(i), ...l.slice(0, i)] : l;
+      out.slice(0, 2).forEach((x) => lead.add(favKey(x)));
+      return out;
+    };
+    const featuredL = fresh(byScore(top.filter((x) => x.backdrop || x.poster)).slice(0, 20));
+    const recentL = fresh(byScore(recent40).slice(0, 20));
+    const yearMin = new Date().getFullYear() - 2;
+    const trendL = fresh(byScore(top.filter((x) => (x.year ?? 0) >= yearMin && (x.backdrop || x.poster))).slice(0, 20));
     return {
-      featured: pickFeatured(top),
-      popular: cat.moviesByScore.slice(0, 20),
-      recent: byScore(recent40).slice(0, 20),
-      shows: cat.seriesByScore.slice(0, 20),
+      featured: featuredL,
+      recent: recentL,
+      trend: trendL,
+      popular: fresh(cat.moviesByScore.slice(0, 20)),
+      shows: fresh(cat.seriesByScore.slice(0, 20)),
     };
   }, [cat]);
 
@@ -88,46 +102,31 @@ export function HomeTab({ onNavigate, grabFocus = false }: { onNavigate: (t: Tab
 
   const empty = !cat.movies.length && !cat.series.length && !cat.live.length;
 
+  const cont = (x: { item: Movie | Series; entry: HistoryEntry }) => {
+    if (x.item.kind === 'movie')
+      openPlayer(router, { request: movieStream(x.item), startAt: x.entry.position, history: { kind: 'movie', itemId: x.item.id, title: x.item.name, image: x.item.poster } });
+    else openItem(x.item);
+  };
+  const firstRow = continueItems.length ? 'continue' : 'popular';
+
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: BOTTOM_PAD }} showsVerticalScrollIndicator={false}>
-      <Hero
-        items={featured.map((f) => ({ key: favKey(f), image: f.backdrop || f.poster, title: f.name, year: f.year }))}
-        hasTVPreferredFocus={grabFocus}
-        onPlay={playFeatured}
-        onInfo={(i) => featured[i] && openItem(featured[i])}
-      />
-      <View style={{ marginTop: featured.length ? -s(40) : 0 }}>
-        {error ? <ErrorBox message={error} onRetry={() => reloadCatalog().catch(() => {})} /> : null}
-        {empty ? (
-          <View style={{ marginHorizontal: layout.padX, padding: 24, borderRadius: s(20), backgroundColor: colors.card, maxWidth: s(512) }}>
-            <Text style={[display(20, 600), { color: '#fff' }]}>{t('home.emptyTitle')}</Text>
-            <Text style={[body(13.5), { color: colors.muted, marginTop: 8 }]}>{t('home.emptyText')}</Text>
-            <Button label={t('home.manage')} variant="secondary" compact onPress={() => router.push('/settings')} style={{ marginTop: 16, alignSelf: 'flex-start' }} />
-          </View>
-        ) : null}
-        <ContinueRow
-          entries={continueItems}
-          onPress={({ item, entry }) => {
-            if (item.kind === 'movie')
-              openPlayer(router, { request: movieStream(item), startAt: entry.position, history: { kind: 'movie', itemId: item.id, title: item.name, image: item.poster } });
-            else openItem(item);
-          }}
-        />
-        <PosterRow title={t('nav.movies')} items={popular} onPress={openItem} action={t('common.all')} onAction={() => onNavigate('movies')} />
-        <PosterRow title={t('home.recent')} items={recent} onPress={openItem} />
-        <PosterRow title={t('nav.series')} items={shows} onPress={openItem} action={t('common.all')} onAction={() => onNavigate('series')} />
-        <LiveRow title={t('home.liveRow')} channels={channels} onPress={(c) => playChannel(c, channels)} action={t('common.all')} onAction={() => onNavigate('live')} />
-        {favItems.length ? (
-          <PosterRow title={t('home.favRow')} items={favItems} onPress={openItem} />
-        ) : (
-          <RowFrame title={t('home.favRow')}>
-            <View style={{ marginHorizontal: layout.padX, height: s(160), maxWidth: s(512), borderRadius: s(16), backgroundColor: colors.card, borderWidth: 1, borderColor: white(0.05), alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-              <Icon name="heart" size={s(24)} color={colors.primary} />
-              <Text style={[body(13.5), { color: colors.muted, textAlign: 'center', marginTop: 12 }]}>{t('home.favHint')}</Text>
-            </View>
-          </RowFrame>
-        )}
-      </View>
+      {error ? <ErrorBox message={error} onRetry={() => reloadCatalog().catch(() => {})} /> : null}
+      {empty ? (
+        <View style={{ marginHorizontal: layout.padX, marginTop: 20, padding: 24, borderRadius: s(20), backgroundColor: colors.card, maxWidth: s(512) }}>
+          <Text style={[display(20, 600), { color: '#fff' }]}>{t('home.emptyTitle')}</Text>
+          <Text style={[body(13.5), { color: colors.muted, marginTop: 8 }]}>{t('home.emptyText')}</Text>
+          <Button label={t('home.manage')} variant="secondary" compact onPress={() => router.push('/settings')} style={{ marginTop: 16, alignSelf: 'flex-start' }} />
+        </View>
+      ) : null}
+      {continueItems.length ? <ContinueSpotlight entries={continueItems} onPress={cont} autoFocus={grabFocus} /> : null}
+      <SpotlightRow title={t('row.popular')} items={featured} onPress={openItem} tag={{ label: t('row.awarded'), icon: 'trophy' }} autoFocus={grabFocus && firstRow === 'popular'} />
+      <SpotlightRow title={t('row.recent')} items={recent} onPress={openItem} tag={{ label: t('row.recent'), icon: 'sparkle' }} />
+      <SpotlightRow title={t('row.trend')} items={trend} onPress={openItem} tag={{ label: t('row.trend'), icon: 'flame' }} />
+      <SpotlightRow title={t('nav.movies')} items={popular} onPress={openItem} action={t('common.all')} onAction={() => onNavigate('movies')} />
+      <SpotlightRow title={t('nav.series')} items={shows} onPress={openItem} action={t('common.all')} onAction={() => onNavigate('series')} />
+      <LiveRow title={t('home.liveRow')} channels={channels} onPress={(c) => playChannel(c, channels)} action={t('common.all')} onAction={() => onNavigate('live')} />
+      {favItems.length ? <SpotlightRow title={t('home.favRow')} items={favItems} onPress={openItem} tag={{ label: t('nav.favorites'), icon: 'heart' }} /> : null}
     </ScrollView>
   );
 }
