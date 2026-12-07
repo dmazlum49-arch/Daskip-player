@@ -19,7 +19,7 @@ export function pickFeatured<T extends Movie | Series>(list: T[], n = 5): T[] {
   return byScore(list.filter((x) => x.backdrop || x.poster)).slice(0, n);
 }
 
-export function HomeTab({ onNavigate }: { onNavigate: (t: TabKey) => void }) {
+export function HomeTab({ onNavigate, grabFocus = false }: { onNavigate: (t: TabKey) => void; grabFocus?: boolean }) {
   const { catalog, history, favorites, liveStream, movieStream, error, reloadCatalog } = useApp();
   const router = useRouter();
   const { t } = useI18n();
@@ -92,7 +92,7 @@ export function HomeTab({ onNavigate }: { onNavigate: (t: TabKey) => void }) {
     <ScrollView contentContainerStyle={{ paddingBottom: BOTTOM_PAD }} showsVerticalScrollIndicator={false}>
       <Hero
         items={featured.map((f) => ({ key: favKey(f), image: f.backdrop || f.poster, title: f.name, year: f.year }))}
-        hasTVPreferredFocus
+        hasTVPreferredFocus={grabFocus}
         onPlay={playFeatured}
         onInfo={(i) => featured[i] && openItem(featured[i])}
       />

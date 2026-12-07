@@ -694,7 +694,14 @@ export default function PlayerScreen() {
       {/* skip intro / up next */}
       {showIntro ? (
         <View style={[styles.cornerAction, { bottom: insets.bottom + (visible ? s(110) : s(40)) }]}>
-          <Button label={t('player.skipIntro')} variant="secondary" compact hasTVPreferredFocus={isTV} onPress={() => seekTo(introEnd)} />
+          <Focusable onPress={() => seekTo(introEnd)} hasTVPreferredFocus={isTV} style={styles.skipIntro} focusedStyle={styles.skipIntroFocused} accessibilityLabel={t('player.skipIntro')}>
+            {(focused) => (
+              <>
+                <Text style={[body(isTV ? 20 : 15, 700), { color: focused ? colors.onPrimary : '#fff' }]}>{t('player.skipIntro')}</Text>
+                <Icon name="chevronRight" size={s(isTV ? 22 : 18)} color={focused ? colors.onPrimary : '#fff'} strokeWidth={2.6} />
+              </>
+            )}
+          </Focusable>
         </View>
       ) : showUpNext && nextPayload ? (
         <View style={[styles.cornerAction, { bottom: insets.bottom + (visible ? s(110) : s(40)) }]}>
@@ -960,6 +967,18 @@ const styles = StyleSheet.create({
   timeText: { color: white(0.8), fontVariant: ['tabular-nums'] },
   livePill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, height: 32, borderRadius: 999, backgroundColor: white(0.1), borderWidth: 1.5, borderColor: 'transparent' },
   cornerAction: { position: 'absolute', right: layout.padX },
+  skipIntro: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: s(10),
+    paddingHorizontal: isTV ? s(34) : 22,
+    paddingVertical: isTV ? s(18) : 13,
+    borderRadius: isTV ? s(14) : 12,
+    borderWidth: isTV ? 3 : 2,
+    borderColor: colors.primary,
+    backgroundColor: black(0.72),
+  },
+  skipIntroFocused: { backgroundColor: colors.primary, borderColor: '#fff', transform: [{ scale: 1.06 }] },
   upNext: { backgroundColor: black(0.85), borderRadius: 18, padding: 14, borderWidth: 1, borderColor: white(0.1) },
   flash: { position: 'absolute', alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: black(0.85), borderRadius: 20, paddingHorizontal: 16, paddingVertical: 12, maxWidth: '86%' },
   errorLayer: { backgroundColor: black(0.85) },

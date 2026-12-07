@@ -103,7 +103,6 @@ export function VodTab({ kind, initialCategory }: { kind: 'movie' | 'series'; in
           else open(f);
         }}
         onInfo={(i) => spotlight[i] && open(spotlight[i])}
-        hasTVPreferredFocus
       />
       <View style={{ marginTop: spotlight.length ? -s(40) : 0 }}>
         <TrendRow items={trend} onPress={open} />

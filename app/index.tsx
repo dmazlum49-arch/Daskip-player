@@ -1,6 +1,6 @@
 import { Redirect, useRouter } from 'expo-router';
-import React, { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { StyleSheet, Text, TVFocusGuideView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon, type IconName } from '../src/components/Icon';
 import { Button, Focusable, IconButton, Loading, Logo } from '../src/components/ui';
@@ -25,6 +25,13 @@ const TABS: { key: TabKey; label: string; icon: IconName }[] = [
 export default function Main() {
   const { booting, source, catalog, loadingLabel, error, reloadCatalog } = useApp();
   const [tab, setTab] = useState<TabKey>('home');
+  // TV: only the very first screen grabs focus; after that focus stays where the user put it (e.g. in the dock)
+  const tabChanged = useRef(false);
+  const grabFocus = !tabChanged.current;
+  const selectTab = (k: TabKey) => {
+    if (k !== tab) tabChanged.current = true;
+    setTab(k);
+  };
   const { t: t_ } = useI18n();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -49,7 +56,7 @@ export default function Main() {
   const content = (() => {
     switch (tab) {
       case 'home':
-        return <HomeTab onNavigate={setTab} />;
+        return <HomeTab onNavigate={selectTab} grabFocus={grabFocus} />;
       case 'live':
         return <LiveTab />;
       case 'movies':
@@ -64,7 +71,7 @@ export default function Main() {
   if (isTV) {
     return (
       <View style={{ flex: 1 }}>
-        <View style={styles.tvNav}>
+        <TVFocusGuideView autoFocus style={styles.tvNav}>
           <Logo size={30} />
           <View style={styles.tvTabs}>
             {TABS.map((t) => {
@@ -72,8 +79,8 @@ export default function Main() {
               return (
                 <Focusable
                   key={t.key}
-                  onPress={() => setTab(t.key)}
-                  onFocus={() => setTab(t.key)}
+                  onPress={() => selectTab(t.key)}
+                  onFocus={() => selectTab(t.key)}
                   style={[styles.tvTab, active && styles.tvTabActive]}
                   focusedStyle={styles.tvTabFocused}
                 >
@@ -91,8 +98,10 @@ export default function Main() {
             <IconButton name="search" variant="filled" onPress={() => router.push('/search')} accessibilityLabel={t_('nav.search')} />
             <IconButton name="settings" variant="filled" onPress={() => router.push('/settings')} accessibilityLabel={t_('nav.settings')} />
           </View>
-        </View>
-        <View style={{ flex: 1 }}>{content}</View>
+        </TVFocusGuideView>
+        <TVFocusGuideView autoFocus style={{ flex: 1 }}>
+          {content}
+        </TVFocusGuideView>
       </View>
     );
   }
