@@ -1,0 +1,75 @@
+name: iPhone + Apple TV (TestFlight, GitHub-Mac)
+
+# Builds on GitHub's own Mac runners (free for public repos), so the Expo build quota is not used.
+# Start: GitHub -> Actions -> "iPhone + Apple TV (TestFlight, GitHub-Mac)" -> Run workflow
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Was soll gebaut werden?
+        type: choice
+        options: [beide, iphone, appletv]
+        default: beide
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: production
+            platform: ios
+            name: iphone
+          - profile: production-tv
+            platform: appletvos
+            name: appletv
+    name: ${{ matrix.name }}
+    runs-on: macos-latest
+    timeout-minutes: 90
+    env:
+      EAS_BUILD_NO_EXPO_GO_WARNING: "true"
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+    steps:
+      - name: Auswahl prüfen
+        id: skip
+        run: |
+          if [ "${{ inputs.target }}" != "beide" ] && [ "${{ inputs.target }}" != "${{ matrix.name }}" ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/checkout@v4
+        if: steps.skip.outputs.skip != '1'
+
+      - name: Neueste Xcode-Version wählen
+        if: steps.skip.outputs.skip != '1'
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "Xcode: $XC"
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+
+      - uses: actions/setup-node@v4
+        if: steps.skip.outputs.skip != '1'
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: expo/expo-github-action@v8
+        if: steps.skip.outputs.skip != '1'
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - run: npm ci
+        if: steps.skip.outputs.skip != '1'
+
+      - name: Bauen (lokal auf dem Mac, Zertifikate kommen von Expo)
+        if: steps.skip.outputs.skip != '1'
+        run: eas build --local --platform ios --profile ${{ matrix.profile }} --non-interactive --output "$RUNNER_TEMP/app.ipa"
+
+      - name: An TestFlight hochladen
+        if: steps.skip.outputs.skip != '1'
+        run: |
+          mkdir -p private_keys
+          printf '%s\n' "${{ secrets.ASC_API_KEY }}" > "private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          xcrun altool --upload-app --type ${{ matrix.platform }} --file "$RUNNER_TEMP/app.ipa" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+          rm -rf private_keys
