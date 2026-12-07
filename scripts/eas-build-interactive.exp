@@ -1,11 +1,11 @@
 #!/usr/bin/expect -f
 # Runs "eas build" in interactive mode on CI so EAS may create the Apple
 # distribution certificate and provisioning profile (first build only).
-# Usage: expect scripts/eas-build-interactive.exp <profile>
-set timeout 900
+# Usage: expect scripts/eas-build-interactive.exp <profile> [extra eas build args …]
+set timeout 5400
 set profile [lindex $argv 0]
 log_user 1
-spawn eas build --platform ios --profile $profile --no-wait --auto-submit
+spawn eas build --platform ios --profile $profile {*}[lrange $argv 1 end]
 expect {
   -re {[Pp]ush [Nn]otification[^\n]*\?} { send "n\r"; exp_continue }
   -re {Do you want to log in to your Apple account\?} { send "n\r"; exp_continue }

@@ -15,6 +15,7 @@ jobs:
   build:
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include:
           - profile: production
@@ -62,9 +63,10 @@ jobs:
       - run: npm ci
         if: steps.skip.outputs.skip != '1'
 
+      # Interaktiv (über expect), damit EAS das passende Profil (iOS bzw. tvOS) vor dem Bauen erneuert.
       - name: Bauen (lokal auf dem Mac, Zertifikate kommen von Expo)
         if: steps.skip.outputs.skip != '1'
-        run: eas build --local --platform ios --profile ${{ matrix.profile }} --non-interactive --output "$RUNNER_TEMP/app.ipa"
+        run: env -u CI -u GITHUB_ACTIONS expect scripts/eas-build-interactive.exp ${{ matrix.profile }} --local --output "$RUNNER_TEMP/app.ipa"
 
       - name: An TestFlight hochladen
         if: steps.skip.outputs.skip != '1'

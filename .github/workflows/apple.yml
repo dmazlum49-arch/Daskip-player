@@ -62,8 +62,8 @@ jobs:
       # Interaktiver Modus (über expect), damit EAS beim ersten Mal Zertifikat und Profil anlegen darf.
       - name: iPhone / iPad
         if: inputs.target != 'appletv'
-        run: env -u CI -u GITHUB_ACTIONS expect scripts/eas-build-interactive.exp production
+        run: env -u CI -u GITHUB_ACTIONS expect scripts/eas-build-interactive.exp production --no-wait --auto-submit
 
       - name: Apple TV
         if: inputs.target != 'iphone'
-        run: env -u CI -u GITHUB_ACTIONS expect scripts/eas-build-interactive.exp production-tv
+        run: env -u CI -u GITHUB_ACTIONS expect scripts/eas-build-interactive.exp production-tv --no-wait --auto-submit
