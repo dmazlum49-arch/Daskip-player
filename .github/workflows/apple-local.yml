@@ -29,6 +29,12 @@ jobs:
     timeout-minutes: 90
     env:
       EAS_BUILD_NO_EXPO_GO_WARNING: "true"
+      # App-Store-Connect-API-Schlüssel: damit erneuert EAS das Profil (iOS bzw. tvOS) ohne Apple-Login
+      EXPO_ASC_API_KEY_PATH: ${{ github.workspace }}/AuthKey.p8
+      EXPO_ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      EXPO_ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      EXPO_APPLE_TEAM_ID: HB785LNUV7
+      EXPO_APPLE_TEAM_TYPE: INDIVIDUAL
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
     steps:
@@ -63,6 +69,10 @@ jobs:
       - run: npm ci
         if: steps.skip.outputs.skip != '1'
 
+      - name: Apple-Schlüssel ablegen
+        if: steps.skip.outputs.skip != '1'
+        run: printf '%s\n' "${{ secrets.ASC_API_KEY }}" > AuthKey.p8
+
       # Interaktiv (über expect), damit EAS das passende Profil (iOS bzw. tvOS) vor dem Bauen erneuert.
       - name: Bauen (lokal auf dem Mac, Zertifikate kommen von Expo)
         if: steps.skip.outputs.skip != '1'
@@ -74,4 +84,4 @@ jobs:
           mkdir -p private_keys
           printf '%s\n' "${{ secrets.ASC_API_KEY }}" > "private_keys/AuthKey_${ASC_KEY_ID}.p8"
           xcrun altool --upload-app --type ${{ matrix.platform }} --file "$RUNNER_TEMP/app.ipa" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
-          rm -rf private_keys
+          rm -rf private_keys AuthKey.p8
